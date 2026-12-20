@@ -8,7 +8,11 @@ const $ = (id) => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
 
 const SETTINGS_KEY = 'aftermath.settings.v1';
-const IMMEDIATE_WORDS = ['BLAM!', 'KRAK!', 'FWOOM!', 'ZZAP!', 'THOOM!', 'POW!'];
+const IMMEDIATE_WORDS = {
+  vector: ['KRAK!', 'POW!', 'THOOM!', 'RAT-TAT!'],
+  breaker: ['BLAM!', 'CHOOM!', 'KA-BOOM!'],
+  spark: ['ZZAP!', 'BZZT!', 'FWOOM!'],
+};
 const DEFAULT_SETTINGS = {
   sensitivity: 1, volume: 0.7, quality: 'cinematic', fx: true,
   name: 'OPERATOR', server: '', map: 'reactor',
@@ -827,7 +831,8 @@ export class Game {
     this.hud.hitmarker(true);
     this.hud.feed(`<b>${weaponName}</b> · <em>${enemy.def.name}</em> +${enemy.def.score + extra}`);
     this.audio.killConfirm();
-    this.hud.pow(IMMEDIATE_WORDS[Math.floor(Math.random() * IMMEDIATE_WORDS.length)]);
+    const words = IMMEDIATE_WORDS[this.weapon.def.id] || IMMEDIATE_WORDS.vector;
+    this.hud.pow(words[Math.floor(Math.random() * words.length)]);
     this.effects.explosion(enemy.center, enemy.type === 'heavy' ? 1.5 : 0.95, this.camera);
 
     const dist = this.player.position.distanceTo(enemy.center);

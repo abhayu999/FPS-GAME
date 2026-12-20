@@ -126,6 +126,10 @@ export class Weapon {
     this.switchTarget = 1;
     this.pendingIndex = null;
     this.switchLock = 0;
+    this.kick = 0;
+    this.kickVel = 0;
+    this.rotKick = 0;
+    this.rotKickVel = 0;
     this.time = 0;
     this.shotsFired = 0;
     this.shotsHit = 0;
@@ -460,6 +464,10 @@ export class Weapon {
     this.switchBlend = 0;
     this.switchTarget = 1;
     this.pendingIndex = null;
+    this.kick = 0;
+    this.kickVel = 0;
+    this.rotKick = 0;
+    this.rotKickVel = 0;
     this.shotsFired = 0;
     this.shotsHit = 0;
     this.flashLight.intensity = 0;
@@ -538,6 +546,8 @@ export class Weapon {
     const spread = this.spread;
     s.heat = Math.min(1, s.heat + 0.14);
     s.pump = 1;
+    this.kickVel += this.def.kick * 1.15;
+    this.rotKickVel += this.def.rotKick * 0.85;
     this.flashTimer = 0.055;
     this.flashLight.color.setHex(this.def.tracer);
     this.onSound?.(this.def.sound);
@@ -613,6 +623,12 @@ export class Weapon {
     this.adsBlend = damp(this.adsBlend, wantsAds ? 1 : 0, 13, dt);
     this.sprintBlend = damp(this.sprintBlend, player.sprinting && !s.reloading ? 1 : 0, 8, dt);
 
+    // recoil spring
+    this.kickVel += (-this.kick * 210 - this.kickVel * 22) * dt;
+    this.kick += this.kickVel * dt;
+    this.rotKickVel += (-this.rotKick * 190 - this.rotKickVel * 20) * dt;
+    this.rotKick += this.rotKickVel * dt;
+
     const bx = Math.cos(player.bobPhase * 0.5) * 0.012 * player.moveSpeedNorm * (1 - this.adsBlend * 0.95);
     const by = Math.abs(Math.sin(player.bobPhase * 0.5)) * 0.01 * player.moveSpeedNorm * (1 - this.adsBlend * 0.95);
     const idle = Math.sin(this.time * 1.25) * 0.0022 * (1 - this.adsBlend * 0.6);
@@ -623,7 +639,7 @@ export class Weapon {
     const adsB = this.adsBlend;
     const targetX = THREE.MathUtils.lerp(hip[0], ads[0], adsB) + bx - player.swayX * (1 - adsB * 0.93);
     const targetY = THREE.MathUtils.lerp(hip[1], ads[1], adsB) + by + idleY - player.swayY * (1 - adsB * 0.93) - (1 - this.switchBlend) * 0.22;
-    const targetZ = THREE.MathUtils.lerp(hip[2], ads[2], adsB);
+    const targetZ = THREE.MathUtils.lerp(hip[2], ads[2], adsB) + this.kick * 0.055;
 
     const sx = this.sprintBlend;
     const g = this.group;
@@ -638,7 +654,7 @@ export class Weapon {
 
     const adsRecoil = 1 - adsB * 0.88;
     const kick = s.heat * (d.id === 'breaker' ? 1.4 : 1);
-    g.rotation.x = damp(g.rotation.x, -switchArc * 0.9 + kick * 0.028 * adsRecoil + reloadArc * -0.16 + player.swayY * 0.35 * adsRecoil, 18, dt);
+    g.rotation.x = damp(g.rotation.x, -switchArc * 0.9 + kick * 0.028 * adsRecoil + this.rotKick * 0.09 * adsRecoil + reloadArc * -0.16 + player.swayY * 0.35 * adsRecoil, 22, dt);
     g.rotation.y = damp(g.rotation.y, THREE.MathUtils.lerp(0.05, 0, adsB) + sx * 0.45 + reloadTwist * 0.2 - player.swayX * 0.5, 18, dt);
     g.rotation.z = damp(g.rotation.z, sx * 0.32 + reloadArc * 0.35 + THREE.MathUtils.lerp(0.01, 0, adsB) + switchArc * 0.25, 18, dt);
 
