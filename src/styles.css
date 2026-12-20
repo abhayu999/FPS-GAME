@@ -444,7 +444,7 @@ body.fallback-aim { cursor: crosshair; }
 .chat-log {
   position: absolute;
   left: 18px;
-  bottom: 132px;
+  bottom: 208px;
   width: min(430px, 46vw);
   display: flex;
   flex-direction: column;
@@ -462,7 +462,7 @@ body.fallback-aim { cursor: crosshair; }
 .player-list {
   position: absolute;
   right: 18px;
-  bottom: 132px;
+  bottom: 212px;
   width: 190px;
   display: flex;
   flex-direction: column;

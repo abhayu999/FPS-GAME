@@ -70,7 +70,10 @@ async function boot() {
   await nextFrame();
   const sprites = createSpriteTextures();
   const params = new URLSearchParams(location.search);
-  const mapId = params.get('map') || localStorage.getItem('aftermath.map') || 'reactor';
+  // localStorage throws in sandboxed iframes, so never touch it unguarded
+  let savedMap = 'reactor';
+  try { savedMap = localStorage.getItem('aftermath.map') || 'reactor'; } catch { /* sandboxed */ }
+  const mapId = params.get('map') || savedMap;
   const startMap = getMap(mapId);
   const atmosphere = createAtmosphere(renderer, scene, 'cinematic', {
     ...startMap.palette,

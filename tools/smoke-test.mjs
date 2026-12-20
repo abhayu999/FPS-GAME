@@ -126,6 +126,7 @@ const { HUD } = await import('../src/ui/hud.js');
 const { Avatar } = await import('../src/entities/avatar.js');
 const { MAPS } = await import('../src/world/maps.js');
 const { Player } = await import('../src/entities/player.js');
+const { NetClient } = await import('../src/net/client.js');
 const { Game } = await import('../src/game.js');
 
 const results = [];
@@ -390,6 +391,50 @@ for (let shot = 0; shot < 3; shot++) {
   for (let i = 0; i < 30; i++) game.update(1 / 60);
 }
 check('enemy plasma damages player', () => `hp=${Math.round(game.player.health)}`);
+
+/* ------------------------------------------------------------ multiplayer */
+check('net client protocol', () => {
+  const sent = [];
+  const sockets = [];
+  globalThis.WebSocket = class MockWS {
+    static OPEN = 1;
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.listeners = {};
+      sockets.push(this);
+    }
+    addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
+    send(data) { sent.push(JSON.parse(data)); }
+    close() {}
+    emit(t, e) { for (const fn of this.listeners[t] || []) fn(e); }
+  };
+  globalThis.location = { protocol: 'http:', host: 'localhost:5173' };
+  const net = new NetClient();
+  const seen = [];
+  net.onPlayers = (players) => seen.push(`players:${players.length}`);
+  net.onChat = (m) => seen.push(`chat:${m.text}`);
+  net.onHit = (m) => seen.push(`hit:${m.damage}`);
+  net.connect('192.168.1.5:8787', 'TESTER', 'dockside');
+  const ws = sockets[0];
+  if (!ws.url.endsWith('192.168.1.5:8787/ws')) throw new Error(`bad url ${ws.url}`);
+  ws.emit('open', {});
+  if (sent[0]?.t !== 'join' || sent[0].name !== 'TESTER' || sent[0].map !== 'dockside') {
+    throw new Error(`bad join ${JSON.stringify(sent[0])}`);
+  }
+  const players = [
+    { id: 7, n: 'TESTER', x: 0, y: 0, z: 0, hp: 100, a: 1 },
+    { id: 8, n: 'BRAVO', x: 4, y: 0, z: 2, hp: 80, a: 1 },
+  ];
+  ws.emit('message', { data: JSON.stringify({ t: 'welcome', id: 7, players }) });
+  ws.emit('message', { data: JSON.stringify({ t: 'chat', name: 'BRAVO', text: 'cover me' }) });
+  ws.emit('message', { data: JSON.stringify({ t: 'hit', from: 8, name: 'BRAVO', damage: 18 }) });
+  if (net.id !== 7 || !net.connected) throw new Error('welcome not applied');
+  net.sendState({ position: { x: 1, y: 0, z: 2 }, yaw: 0.5, pitch: 0.1, health: 90, alive: true }, 'spark');
+  if (sent.at(-1)?.t !== 'state' || sent.at(-1).w !== 'spark') throw new Error('state not streamed');
+  net.disconnect();
+  return `${seen.join(' · ')} · state ok · ${NetClient.resolveUrl('').startsWith('ws://localhost:5173') ? 'same-origin' : 'bad-origin'}`;
+});
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed\n`);
