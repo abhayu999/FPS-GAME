@@ -68,7 +68,7 @@ export class Level {
 
   /** solid box primitive */
   box(key, size, pos, opts = {}) {
-    const { rotY = 0, texel = 2, solid = true, rotX = 0, rotZ = 0, cast = true } = opts;
+    const { rotY = 0, texel = 2, solid = true, rotX = 0, rotZ = 0 } = opts;
     const [w, h, d] = size;
     const geo = new THREE.BoxGeometry(w, h, d);
     setBoxUV(geo, w, h, d, texel);
@@ -256,7 +256,7 @@ export class Level {
           const ox = -len / 2 + 0.5 + i * 0.95 + (r % 2 ? 0.22 : 0);
           const oz = Math.sin(i * 2.1 + r) * 0.05;
           this.detail('sandbag', new THREE.BoxGeometry(0.92, 0.3, 0.62), [
-            x + ox * Math.cos(rotY) - 0 * Math.sin(rotY), 0.16 + r * 0.3, z + ox * Math.sin(rotY) + oz,
+            x + ox * Math.cos(rotY), 0.16 + r * 0.3, z + ox * Math.sin(rotY) + oz,
           ], [0, rotY, 0]);
         }
       }

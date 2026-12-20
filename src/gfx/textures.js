@@ -136,8 +136,6 @@ function buildSurface(size, sampler, anisotropy = 4) {
 
 /* ------------------------------------------------------------------ surfaces */
 
-const S = {};
-
 function concreteSample(u, v, px, py) {
   const f = fbm(u, v, 8, 8, 4, 11);
   const grain = fbm(u, v, 96, 96, 3, 23);
