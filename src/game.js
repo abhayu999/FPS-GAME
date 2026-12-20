@@ -185,7 +185,7 @@ export class Game {
       if (!avatar) return;
       avatar.flashMuzzle(msg.c);
       const from = avatar.headPosition(new THREE.Vector3());
-      this.audio.whizz(from, 0.7);
+      this.audio.whizz(from, this.camera);
     };
     this.net.onWave = () => {};
     this.net.onWelcome = () => this.hud.resetChat();

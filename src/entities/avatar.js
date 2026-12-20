@@ -198,7 +198,12 @@ export class Avatar {
       this.muzzle.material.opacity = 0;
     }
 
-    if (camera) this.label.quaternion.copy(camera.quaternion);
+    if (camera) {
+      this.label.quaternion.copy(camera.quaternion);
+      // billboard the health pip through the parent's yaw
+      this.hpBar.quaternion.copy(camera.quaternion);
+      this.hpBar.quaternion.premultiply(this.group.quaternion.clone().invert());
+    }
   }
 
   headPosition(target = new THREE.Vector3()) {

@@ -159,6 +159,8 @@ export class HUD {
     if (!def) return;
     if (this.weaponName) this.weaponName.textContent = def.name;
     if (this.weaponRole) this.weaponRole.textContent = def.role;
+    const mode = $('fire-mode');
+    if (mode) mode.textContent = def.pellets > 1 ? 'PUMP' : 'AUTO';
     document.querySelectorAll('#arsenal .slot').forEach((el) => {
       el.classList.toggle('active', el.dataset.weapon === def.id);
     });

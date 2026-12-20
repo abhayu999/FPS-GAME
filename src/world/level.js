@@ -26,6 +26,7 @@ export class Level {
     this.group.name = `arena-${this.mapId}`;
     scene.add(this.group);
 
+    this.clearZones = [];
     this.batches = new Map();
     this._tmpMat4 = new THREE.Matrix4();
     this._tmpQuat = new THREE.Quaternion();
@@ -211,9 +212,26 @@ export class Level {
     this.group.add(floor);
   }
 
+  inClearZone(x, z) {
+    for (const zone of this.clearZones) {
+      if (x > zone.minX && x < zone.maxX && z > zone.minZ && z < zone.maxZ) return true;
+    }
+    return false;
+  }
+
   stairs(x, z, dir, steps = 16, stepH = 0.36, stepD = 0.95, width = 3.4, material = 'concrete') {
     const dz = dir === 'north' ? -1 : dir === 'south' ? 1 : 0;
     const dx = dir === 'east' ? 1 : dir === 'west' ? -1 : 0;
+    // keep the approach and the flight itself free of scattered clutter
+    const endX = x + dx * (steps - 1) * stepD;
+    const endZ = z + dz * (steps - 1) * stepD;
+    const pad = 1.8;
+    this.clearZones.push({
+      minX: Math.min(x, endX) - (dx ? stepD : width) / 2 - pad,
+      maxX: Math.max(x, endX) + (dx ? stepD : width) / 2 + pad,
+      minZ: Math.min(z, endZ) - (dz ? stepD : width) / 2 - pad,
+      maxZ: Math.max(z, endZ) + (dz ? stepD : width) / 2 + pad,
+    });
     for (let i = 0; i < steps; i++) {
       const h = (i + 1) * stepH;
       const px = x + dx * i * stepD;
@@ -269,6 +287,7 @@ export class Level {
   }
 
   crate(x, z, size = 1.5, y = null, rotY = 0, stack = 1) {
+    if (y === null && this.inClearZone(x, z)) return;
     for (let s = 0; s < stack; s++) {
       const yy = (y ?? size / 2) + s * size;
       this.box('wood', [size, size, size], [x, yy, z], { rotY, texel: 0.9 });
@@ -304,6 +323,7 @@ export class Level {
   }
 
   barrel(x, z, key = 'rust', rot = false) {
+    if (this.inClearZone(x, z)) return;
     if (rot) {
       this.cyl(key, 0.42, 1.1, [x, 0.42, z], { rotZ: Math.PI / 2, rotX: 0.2, texel: 0.9 });
       return;
@@ -466,11 +486,11 @@ export class Level {
     this.box('metal', [H * 2, 0.5, 3], [0, wallH + 0.2, -H - 1], { texel: 1.4, solid: false });
     this.box('metal', [H * 2, 0.5, 3], [0, wallH + 0.2, H + 1], { texel: 1.4, solid: false });
 
-    this.buildPropsShared();
-
     if (this.mapId === 'dockside') this.buildDockside();
     else if (this.mapId === 'crossing') this.buildCrossing();
     else this.buildReactor();
+    // scattered clutter is placed last so it can dodge staircase approaches
+    this.buildPropsShared();
 
     // player spawns
     this.playerSpawns = [
@@ -499,6 +519,7 @@ export class Level {
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       const kind = this.rnd();
+      if (this.inClearZone(x, z)) continue;
       if (kind < 0.5) {
         const w = 0.14 + this.rnd() * 0.5;
         const hh = 0.05 + this.rnd() * 0.09;
@@ -690,8 +711,16 @@ export class Level {
       this.box('concrete', [2.4, 0.6, 5], [x, deckY - 0.3, 0], { texel: 2, solid: false });
     }
     this.box('concrete', [H * 2 - 4, 0.7, 15], [0, deckY + 0.35, 0], { texel: 3 });
-    this.box('round', [H * 2 - 4, 1.1, 0.4], [0, deckY + 1.2, -7.2], { texel: 2 });
-    this.box('round', [H * 2 - 4, 1.1, 0.4], [0, deckY + 1.2, 7.2], { texel: 2 });
+    // railings, split so the two access landings can actually reach the deck
+    for (const zz of [-7.2, 7.2]) {
+      this.box('round', [24, 1.1, 0.4], [-34, deckY + 1.2, zz], { texel: 2 });
+      this.box('round', [20, 1.1, 0.4], [0, deckY + 1.2, zz], { texel: 2 });
+      this.box('round', [24, 1.1, 0.4], [34, deckY + 1.2, zz], { texel: 2 });
+      // gate posts either side of the openings
+      for (const gx of [-22, -10, 10, 22]) {
+        this.box('metal', [0.5, 1.6, 0.5], [gx, deckY + 1.4, zz], { texel: 1.2 });
+      }
+    }
     for (let x = -H + 8; x <= H - 8; x += 6) {
       this.box('metal', [0.14, 1.0, 0.14], [x, deckY + 1.9, -7.2], { texel: 1, solid: false });
       this.box('metal', [0.14, 1.0, 0.14], [x, deckY + 1.9, 7.2], { texel: 1, solid: false });

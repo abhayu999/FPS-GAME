@@ -73,10 +73,10 @@ export function createAtmosphere(renderer, scene, quality = 'cinematic', palette
   sun.shadow.normalBias = 0.035;
   sun.shadow.radius = quality === 'performance' ? 1.5 : 2.2;
   const cam = sun.shadow.camera;
-  cam.left = -62;
-  cam.right = 62;
-  cam.top = 62;
-  cam.bottom = -62;
+  cam.left = -72;
+  cam.right = 72;
+  cam.top = 72;
+  cam.bottom = -72;
   cam.near = 1;
   cam.far = 320;
   cam.updateProjectionMatrix();

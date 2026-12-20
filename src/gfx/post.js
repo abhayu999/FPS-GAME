@@ -162,6 +162,7 @@ const GradeShader = {
     fade: { value: 0 },
     halftone: { value: 0.5 },
     paper: { value: 0.5 },
+    hatch: { value: 0.3 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -185,6 +186,7 @@ const GradeShader = {
     uniform float fade;
     uniform float halftone;
     uniform float paper;
+    uniform float hatch;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -226,6 +228,13 @@ const GradeShader = {
       float mid = smoothstep(0.85, 0.35, abs(luma - 0.5) * 2.0);
       float dotMask = smoothstep(0.46, 0.3, dots) * mid * halftone;
       col = mix(col, col * 0.86, dotMask * 0.55);
+
+      // cross-hatching in the shadow masses
+      float hatchA = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 5.0));
+      float hatchB = step(0.5, fract((gl_FragCoord.x - gl_FragCoord.y) / 7.0));
+      float shade = smoothstep(0.34, 0.02, dot(col, vec3(0.2126, 0.7152, 0.0722)));
+      col = mix(col, vec3(0.09, 0.08, 0.12), hatchA * shade * hatch * 0.55);
+      col = mix(col, vec3(0.09, 0.08, 0.12), hatchB * shade * shade * hatch * 0.35);
 
       // paper fibres
       float fibre = hash(floor(uv * resolution * 0.5));
@@ -304,18 +313,21 @@ export function createPost(renderer, scene, camera, weaponScene, weaponCamera) {
         grade.uniforms.halftone.value = 0.35;
         grade.uniforms.paper.value = 0.3;
         grade.uniforms.sharpen.value = 0.06;
+        grade.uniforms.hatch.value = 0.18;
       } else if (quality === 'balanced') {
         bloom.strength = 0.32;
         smaa.enabled = true;
         grade.uniforms.halftone.value = 0.5;
         grade.uniforms.paper.value = 0.45;
         grade.uniforms.sharpen.value = 0.1;
+        grade.uniforms.hatch.value = 0.26;
       } else {
         bloom.strength = 0.36;
         smaa.enabled = true;
         grade.uniforms.halftone.value = 0.55;
         grade.uniforms.paper.value = 0.55;
         grade.uniforms.sharpen.value = 0.1;
+        grade.uniforms.hatch.value = 0.32;
       }
     },
   };

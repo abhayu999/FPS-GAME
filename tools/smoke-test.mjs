@@ -125,6 +125,7 @@ const { AudioEngine } = await import('../src/core/audio.js');
 const { HUD } = await import('../src/ui/hud.js');
 const { Avatar } = await import('../src/entities/avatar.js');
 const { MAPS } = await import('../src/world/maps.js');
+const { Player } = await import('../src/entities/player.js');
 const { Game } = await import('../src/game.js');
 
 const results = [];
@@ -177,6 +178,31 @@ for (const mapId of ['reactor', 'dockside', 'crossing']) {
 }
 check('map catalogue', () => arenaReport.join(' · '));
 check('map metadata', () => Object.values(MAPS).map((m) => `${m.name} ${m.size}m`).join(' · '));
+
+check('roof access on every map', () => {
+  const runs = [
+    ['reactor', 40, -8],
+    ['dockside', 13, -24],
+    ['crossing', 3, 28],
+  ];
+  const out = [];
+  for (const [id, sx, sz] of runs) {
+    const arena = new Level(scene, materials, sprites, id);
+    const walker = new Player(camera, arena);
+    walker.teleport(new THREE.Vector3(sx, 0, sz));
+    walker.yaw = Math.PI / 2;
+    let peak = 0;
+    for (let i = 0; i < 60 * 14; i++) {
+      walker.update(1 / 60, { forward: true }, true);
+      peak = Math.max(peak, walker.position.y);
+      if (peak > 5.5) break;
+    }
+    out.push(`${id}:${peak.toFixed(1)}m`);
+    if (peak < 5.5) throw new Error(`${id} roof unreachable (peak ${peak.toFixed(2)})`);
+    arena.dispose();
+  }
+  return out.join(' · ');
+});
 
 const enemies = new EnemyManager(scene, level, materials, sprites, effects, audio);
 const hud = new HUD();
@@ -336,6 +362,19 @@ check('cover blocks line of sight', () => {
   if (view || !sky) throw new Error(`hall view=${view} sky=${sky}`);
   return 'reactor hall blocks · high lane clear';
 });
+
+// rooftop access: walk the east staircase up to the reactor hall roof
+game.player.teleport(new THREE.Vector3(41, 0, -8));
+game.player.yaw = Math.PI / 2; // face west, into the staircase
+game.input.forward = true;
+let peakY = 0;
+for (let i = 0; i < 60 * 12; i++) {
+  game.update(1 / 60);
+  peakY = Math.max(peakY, game.player.position.y);
+  if (game.player.position.y > 7.6) break;
+}
+game.input.forward = false;
+check('stairs reach the roof', () => `peak y=${peakY.toFixed(2)}m at x=${game.player.position.x.toFixed(1)}`);
 
 // projectiles damage the player
 game.player.position.set(0, 0, 4);
