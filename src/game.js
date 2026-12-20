@@ -188,8 +188,13 @@ export class Game {
       const avatar = this.avatars.get(msg.id);
       if (!avatar) return;
       avatar.flashMuzzle(msg.c);
-      const from = avatar.headPosition(new THREE.Vector3());
+      const from = avatar.headPosition(this._muzzle);
       this.audio.whizz(from, this.camera);
+      // draw the incoming tracer so teammates' fire reads on screen
+      const dir = this._dir.set(msg.d?.[0] ?? 0, msg.d?.[1] ?? 0, msg.d?.[2] ?? -1);
+      if (dir.lengthSq() < 0.01) dir.set(0, 0, -1);
+      const to = this._point.copy(from).addScaledVector(dir.normalize(), 70);
+      this.effects.tracer(from, to, msg.c ?? 0xffd27a, 0.02);
     };
     this.net.onWave = () => {};
     this.net.onWelcome = () => this.hud.resetChat();

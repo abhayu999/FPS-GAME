@@ -201,7 +201,11 @@ export class HUD {
 
   setPlayers(players, selfId, latency) {
     if (!this.playerList) return;
-    const list = (players || []).slice().sort((a, b) => (b.s || 0) - (a.s || 0));
+    const src = players || [];
+    const sig = `${src.map((p) => `${p.id}:${p.n}:${p.k}:${p.s}:${p.a}:${p.hp}`).join('|')}#${selfId}#${latency}`;
+    if (sig === this._playerSig) return;
+    this._playerSig = sig;
+    const list = src.slice().sort((a, b) => (b.s || 0) - (a.s || 0));
     this.playerList.innerHTML = '';
     for (const p of list) {
       const row = document.createElement('div');

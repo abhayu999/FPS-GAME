@@ -91,7 +91,10 @@ export class NetClient {
       const wasConnected = this.connected;
       this.connected = false;
       this.connecting = false;
+      this.id = 0;
+      this.players = [];
       clearInterval(this._pingTimer);
+      this.onPlayers?.([]);
       if (wasConnected) this.onStatus?.('DISCONNECTED', 'error');
     });
 
