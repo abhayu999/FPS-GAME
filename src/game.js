@@ -634,6 +634,7 @@ export class Game {
 
   update(dt) {
     this.time += dt;
+    this.audio.update(dt);
     this.hud.update(dt);
     this.level.update(dt, this.time);
     this.atmosphere.update(dt);
