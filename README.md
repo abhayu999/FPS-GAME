@@ -110,7 +110,7 @@ src/fx/effects.js        comic starbursts, puffs, decals, tracers, explosions
 src/net/client.js        WebSocket client: state streaming, latency, chat
 src/ui/hud.js            HUD, kill feed, onomatopoeia, scoreboard, chat
 server/index.js          LAN/internet relay + static host
-tools/smoke-test.mjs     headless logic test (stubbed DOM/renderer)
+tools/smoke-test.mjs     headless logic test (stubbed DOM/renderer/WebSocket)
 ```
 
 ## Development
