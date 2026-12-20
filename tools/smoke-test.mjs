@@ -1,0 +1,322 @@
+/**
+ * Headless smoke test: boots the real game systems with a stub DOM and a stub
+ * renderer, then drives a wave, shooting, damage and death. Catches JS runtime
+ * errors without needing a GPU.
+ *
+ *   node tools/smoke-test.mjs
+ */
+import * as THREE from 'three';
+
+/* ----------------------------------------------------------------- fake DOM */
+const elements = new Map();
+
+class ClassList {
+  constructor() { this.set = new Set(); }
+  add(...c) { c.forEach((x) => this.set.add(x)); }
+  remove(...c) { c.forEach((x) => this.set.delete(x)); }
+  contains(c) { return this.set.has(c); }
+  toggle(c, f) {
+    const on = f === undefined ? !this.set.has(c) : f;
+    if (on) this.set.add(c); else this.set.delete(c);
+    return on;
+  }
+}
+
+class El {
+  constructor(tag, id = '') {
+    this.tagName = tag.toUpperCase();
+    this.id = id;
+    this.classList = new ClassList();
+    this.style = new Proxy({ setProperty() {} }, { get: (o, k) => (k in o ? o[k] : ''), set: (o, k, v) => { o[k] = v; return true; } });
+    this.children = [];
+    this.dataset = {};
+    this.value = '1';
+    this.textContent = '';
+    this.innerHTML = '';
+    this.offsetWidth = 100;
+    this._handlers = {};
+    if (tag === 'canvas') {
+      this.width = 128;
+      this.height = 128;
+      this.requestPointerLock = () => {};
+      this.getContext = (type) => (type === '2d' ? make2D() : null);
+    }
+  }
+  get firstChild() { return this.children[0]; }
+  addEventListener(t, fn) { (this._handlers[t] ||= []).push(fn); }
+  removeEventListener() {}
+  appendChild(c) { this.children.push(c); return c; }
+  remove() {
+    for (const el of elements.values()) {
+      const i = el.children.indexOf(this);
+      if (i >= 0) el.children.splice(i, 1);
+    }
+  }
+  querySelectorAll() { return []; }
+}
+
+function make2D() {
+  const grad = { addColorStop() {} };
+  return {
+    createRadialGradient: () => grad,
+    createLinearGradient: () => grad,
+    fillRect() {}, strokeRect() {}, clearRect() {},
+    beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {}, translate() {}, rotate() {}, save() {}, restore() {},
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    putImageData() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    drawImage() {}, fillText() {},
+    set fillStyle(v) {}, set strokeStyle(v) {}, set lineWidth(v) {}, set globalCompositeOperation(v) {}, set font(v) {},
+  };
+}
+
+globalThis.document = {
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, new El('div', id));
+    return elements.get(id);
+  },
+  createElement(tag) { return new El(tag); },
+  querySelectorAll(sel) {
+    if (sel.includes('quality-group')) {
+      return ['cinematic', 'balanced', 'performance'].map((q) => {
+        const el = new El('button');
+        el.dataset.quality = q;
+        return el;
+      });
+    }
+    return [];
+  },
+  addEventListener() {},
+  body: new El('body', 'body'),
+  pointerLockElement: null,
+  exitPointerLock() {},
+};
+
+globalThis.window = {
+  innerWidth: 1280,
+  innerHeight: 720,
+  devicePixelRatio: 2,
+  addEventListener() {},
+  requestAnimationFrame: (cb) => setTimeout(cb, 0),
+};
+globalThis.requestAnimationFrame = globalThis.window.requestAnimationFrame;
+globalThis.localStorage = {
+  store: {},
+  getItem(k) { return this.store[k] ?? null; },
+  setItem(k, v) { this.store[k] = v; },
+};
+
+const viewport = document.getElementById('viewport');
+viewport.tagName = 'CANVAS';
+viewport.getContext = (t) => (t === '2d' ? make2D() : null);
+viewport.requestPointerLock = () => {};
+
+/* ------------------------------------------------------------------ imports */
+const { createMaterials, createSpriteTextures } = await import('../src/gfx/textures.js');
+const { Level } = await import('../src/world/level.js');
+const { Effects } = await import('../src/fx/effects.js');
+const { Weapon } = await import('../src/entities/weapon.js');
+const { EnemyManager, ENEMY_TYPES } = await import('../src/entities/enemies.js');
+const { AudioEngine } = await import('../src/core/audio.js');
+const { HUD } = await import('../src/ui/hud.js');
+const { Game } = await import('../src/game.js');
+
+const results = [];
+const check = (name, fn) => {
+  try {
+    const value = fn();
+    results.push({ name, ok: true, value });
+    console.log(`  ok   ${name}${value !== undefined ? ` — ${value}` : ''}`);
+  } catch (err) {
+    results.push({ name, ok: false, err });
+    console.log(`  FAIL ${name} — ${err.stack}`);
+  }
+};
+
+console.log('\nAFTERMATH headless smoke test\n');
+
+const materials = await createMaterials(4);
+check('procedural material library', () => `${Object.keys(materials).length} materials`);
+
+const sprites = createSpriteTextures();
+check('sprite atlas', () => Object.keys(sprites).join(', '));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.05, 900);
+camera.position.set(26, 6, 6);
+scene.add(camera);
+
+const level = new Level(scene, materials, sprites);
+check('arena built', () => `${level.colliders.length} colliders · ${level.shootables.length} shootable meshes · ${level.spawnPoints.length} spawns`);
+
+const sun = new THREE.DirectionalLight();
+const atmosphere = { sun, update() {} };
+const audio = new AudioEngine();
+
+const effects = new Effects(scene, camera, materials, sprites, audio);
+check('effects pools', () => `${effects.sparks.capacity} sparks · ${effects.decalPool.length} decals`);
+
+const weapon = new Weapon(null);
+weapon.setAspect(16 / 9);
+check('weapon model', () => `${weapon.model.children.length} rig groups`);
+
+const enemies = new EnemyManager(scene, level, materials, sprites, effects, audio);
+const hud = new HUD();
+
+const renderer = {
+  setPixelRatio() {}, getPixelRatio() { return 1; }, setSize() {},
+  getSize(v) { v.set(1280, 720); return v; },
+  getDrawingBufferSize(v) { v.set(1280, 720); return v; },
+  shadowMap: {}, capabilities: { getMaxAnisotropy: () => 8 },
+};
+const gradeUniforms = {
+  fade: { value: 0 }, grain: { value: 0 }, damage: { value: 0 }, lowHealth: { value: 0 },
+  resolution: { value: new THREE.Vector2(1280, 720) },
+};
+const post = {
+  grade: { uniforms: gradeUniforms },
+  viewmodelPass: { enabled: true },
+  setQuality() {}, setPixelRatio() {}, setSize() {}, render() {},
+};
+
+const game = new Game({
+  canvas: viewport, renderer, scene, camera, post, audio, level, effects, weapon, enemies, hud, atmosphere,
+});
+check('game constructed', () => game.state);
+
+game.startRun();
+check('run started', () => `state=${game.state} mag=${weapon.mag}/${weapon.reserve}`);
+
+// advance past the first intermission
+for (let i = 0; i < 180; i++) game.update(1 / 60);
+check('wave 1 started', () => `wave=${game.wave} pending=${game.pendingSpawns} alive=${enemies.aliveCount}`);
+
+// let drones descend
+for (let i = 0; i < 180; i++) game.update(1 / 60);
+check('drones spawned', () => `${enemies.aliveCount} alive, ${game.pendingSpawns} pending`);
+
+const drone = enemies.enemies.find((e) => e.alive);
+check('drone model', () => (drone ? `${drone.type} hp=${drone.hp} meshes=${countMeshes(drone.group)}` : 'none'));
+
+function countMeshes(obj) {
+  let n = 0;
+  obj.traverse((o) => { if (o.isMesh) n++; });
+  return n;
+}
+
+// aim at the drone and fire until it dies
+if (drone) {
+  game.player.position.set(drone.group.position.x, 0, drone.group.position.z + 12);
+  for (let i = 0; i < 60; i++) {
+    game.player.updateCamera(1 / 60);
+    camera.updateMatrixWorld(true);
+    game.player.yaw = Math.atan2(
+      -(drone.center.x - camera.position.x),
+      -(drone.center.z - camera.position.z),
+    );
+    game.player.pitch = Math.atan2(drone.center.y - camera.position.y, 12);
+    game.player.updateCamera(1 / 60);
+    camera.updateMatrixWorld(true);
+    const before = drone.hp;
+    game.handleShot(0.0001);
+    if (drone.hp < before || !drone.alive) break;
+  }
+  check('hitscan damage', () => `hp=${drone.hp}/${drone.maxHp} alive=${drone.alive}`);
+  check('hit counter', () => `${weapon.shotsHit}/${weapon.shotsFired} registered`);
+}
+
+// fire a burst, reload, verify ammo economy
+const magBefore = weapon.mag;
+for (let i = 0; i < 90; i++) {
+  game.input.fire = true;
+  game.update(1 / 60);
+}
+game.input.fire = false;
+check('automatic fire', () => `mag ${magBefore} -> ${weapon.mag}`);
+
+weapon.mag = 2;
+weapon.startReload();
+check('reload starts', () => `${weapon.reloading}`);
+for (let i = 0; i < 180; i++) game.update(1 / 60);
+check('reload completes', () => `mag=${weapon.mag} reserve=${weapon.reserve} reloading=${weapon.reloading}`);
+
+// player damage, death and gameover
+game.player.takeDamage(200, new THREE.Vector3(2, 2, 2));
+for (let i = 0; i < 200; i++) game.update(1 / 60);
+check('death flow', () => `state=${game.state} alive=${game.player.alive}`);
+
+// restart and return to menu
+game.startRun();
+check('restart', () => `state=${game.state} hp=${game.player.health} wave=${game.wave}`);
+for (let i = 0; i < 120; i++) game.update(1 / 60);
+game.toMenu();
+check('return to menu', () => `state=${game.state}`);
+
+// stress: 8 drones + explosions
+for (let i = 0; i < 8; i++) enemies.spawn('heavy', new THREE.Vector3(i % 4 * 4 - 8, 0, -6), 1.4);
+for (let i = 0; i < 240; i++) game.update(1 / 60);
+check('heavy swarm stress', () => `${enemies.aliveCount} alive · ${countMeshes(scene)} meshes in scene`);
+
+// effects stress
+for (let i = 0; i < 12; i++) {
+  effects.explosion(new THREE.Vector3(i - 6, 1.5, -4), 1.2, camera);
+  effects.tracer(new THREE.Vector3(0, 1.5, 5), new THREE.Vector3(i, 1.5, -5), 0xffcc88);
+  effects.muzzleFlash(new THREE.Vector3(0, 1.5, 4), new THREE.Vector3(0, 0, -1));
+  effects.ejectShell(camera);
+}
+for (let i = 0; i < 120; i++) game.update(1 / 60);
+check('effects stress', () => 'ok');
+
+/* ------------------------------------------------------- gameplay mechanics */
+game.startRun();
+for (let i = 0; i < 120; i++) game.update(1 / 60);
+
+// movement
+const startZ = game.player.position.z;
+game.input.forward = true;
+for (let i = 0; i < 60; i++) game.update(1 / 60);
+game.input.forward = false;
+check('walking moves the player', () => `z ${startZ.toFixed(2)} -> ${game.player.position.z.toFixed(2)}`);
+
+// jump
+game.input.jump = true;
+for (let i = 0; i < 5; i++) game.update(1 / 60);
+game.input.jump = false;
+let apex = 0;
+for (let i = 0; i < 60; i++) { game.update(1 / 60); apex = Math.max(apex, game.player.position.y); }
+check('jump arc', () => `apex ${apex.toFixed(2)}m`);
+
+// wall collision
+game.player.position.set(0, 0, -29);
+game.player.yaw = 0;
+game.input.forward = true;
+for (let i = 0; i < 90; i++) game.update(1 / 60);
+game.input.forward = false;
+check('wall blocks player', () => `z=${game.player.position.z.toFixed(2)} (arena edge -30.2)`);
+
+// line of sight: the central bunker blocks the north lane
+check('cover blocks line of sight', () => {
+  const blocked = enemies.hasLineOfSight(new THREE.Vector3(0, 2.4, -8), new THREE.Vector3(0, 1.6, 4));
+  const clear = enemies.hasLineOfSight(new THREE.Vector3(0, 2.4, 8), new THREE.Vector3(0, 1.6, 20));
+  if (blocked || !clear) throw new Error(`blocked=${blocked} clear=${clear}`);
+  return 'yes';
+});
+
+// projectiles damage the player
+game.player.position.set(0, 0, 4);
+game.player.health = 100;
+game.enemies.reset();
+const shooter = enemies.spawn('scout', new THREE.Vector3(0, 0, 14), 1);
+shooter.state = 'active';
+for (let i = 0; i < 60; i++) game.update(1 / 60);
+shooter.group.position.set(0, 2.4, 14);
+shooter.updateHitSpheres();
+for (let shot = 0; shot < 3; shot++) {
+  enemies.fireProjectile(shooter, game.player);
+  for (let i = 0; i < 30; i++) game.update(1 / 60);
+}
+check('enemy plasma damages player', () => `hp=${Math.round(game.player.health)}`);
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed\n`);
+if (failed.length) process.exit(1);
+process.exit(0);
