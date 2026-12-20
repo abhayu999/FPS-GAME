@@ -3,6 +3,7 @@ import { createMaterials, createSpriteTextures } from './gfx/textures.js';
 import { createAtmosphere } from './gfx/atmosphere.js';
 import { createPost } from './gfx/post.js';
 import { Level } from './world/level.js';
+import { getMap } from './world/maps.js';
 import { Effects } from './fx/effects.js';
 import { Weapon } from './entities/weapon.js';
 import { EnemyManager } from './entities/enemies.js';
@@ -46,32 +47,40 @@ async function boot() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // the comic look is flat: no filmic roll-off, hardware-simple colour
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 900);
+  const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.06, 900);
   camera.position.set(26, 6.4, 6);
   scene.add(camera);
 
-  setProgress(6, 'COMPILING ATMOSPHERIC SCATTERING');
+  setProgress(6, 'INKING THE PAPER');
   await nextFrame();
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const materials = await createMaterials(maxAniso, (p, name) => {
-    setProgress(8 + p * 52, `BAKING PBR SURFACE · ${name.toUpperCase()}`);
+    setProgress(8 + p * 52, `PRINTING SURFACE · ${name.toUpperCase()}`);
   });
 
-  setProgress(62, 'RESOLVING SUN POSITION');
-  await nextFrame();
-  const atmosphere = createAtmosphere(renderer, scene, 'cinematic');
-
-  setProgress(70, 'ASSEMBLING COMPOUND');
+  setProgress(60, 'INKING THE SKY');
   await nextFrame();
   const sprites = createSpriteTextures();
-  const level = new Level(scene, materials, sprites);
+  const params = new URLSearchParams(location.search);
+  const mapId = params.get('map') || localStorage.getItem('aftermath.map') || 'reactor';
+  const startMap = getMap(mapId);
+  const atmosphere = createAtmosphere(renderer, scene, 'cinematic', {
+    ...startMap.palette,
+    sunTexture: sprites.sun,
+    cloudTexture: sprites.cloud,
+  });
+
+  setProgress(70, `ASSEMBLING ${startMap.name}`);
+  await nextFrame();
+  const level = new Level(scene, materials, sprites, startMap.id);
 
   setProgress(79, 'SYNTHESISING AUDIO BUS');
   await nextFrame();
@@ -92,6 +101,7 @@ async function boot() {
 
   const game = new Game({
     canvas, renderer, scene, camera, post, audio, level, effects, weapon, enemies, hud, atmosphere,
+    materials, sprites, mapId: startMap.id,
   });
 
   // pre-warm shaders so the first firefight does not stutter

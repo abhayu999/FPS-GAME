@@ -3,15 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#08090a" />
-    <title>AFTERMATH — Browser FPS</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090a0b'/%3E%3Cpath d='M16 4v24M4 16h24' stroke='%23ffb347' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='none' stroke='%23ffb347' stroke-width='2'/%3E%3C/svg%3E" />
+    <meta name="theme-color" content="#fdf3dc" />
+    <title>AFTERMATH — Comic Book FPS</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23fdf3dc'/%3E%3Cpath d='M4 24 L16 6 L28 24' fill='none' stroke='%2314121a' stroke-width='3'/%3E%3Ccircle cx='16' cy='19' r='4' fill='%23e63946' stroke='%2314121a' stroke-width='2'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <canvas id="viewport"></canvas>
 
-    <!-- grain / lens overlay -->
     <div id="lens-overlay" aria-hidden="true"></div>
     <div id="damage-vignette" aria-hidden="true"></div>
 
@@ -19,8 +18,9 @@
     <div id="hud" class="hidden">
       <div class="hud-top">
         <div class="hud-brand">
-          <span class="brand-mark">▲</span>
+          <span class="brand-mark">!</span>
           <span class="brand-text">AFTERMATH<em>/ARENA</em></span>
+          <span id="net-badge" class="net-badge">OFFLINE</span>
         </div>
         <div class="hud-objective">
           <span class="objective-label">THREAT LEVEL</span>
@@ -36,12 +36,8 @@
         </div>
       </div>
 
-      <div id="hitmarker" class="hitmarker" aria-hidden="true">
-        <i></i><i></i><i></i><i></i>
-      </div>
-      <div id="hitmarker-kill" class="hitmarker kill" aria-hidden="true">
-        <i></i><i></i><i></i><i></i>
-      </div>
+      <div id="hitmarker" class="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="hitmarker-kill" class="hitmarker kill" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
       <div id="crosshair" class="crosshair" aria-hidden="true">
         <span class="ch-dot"></span>
@@ -51,10 +47,11 @@
         <span class="ch-line ch-right"></span>
       </div>
 
+      <div id="pow" class="pow" aria-hidden="true"></div>
       <div id="damage-dirs" class="damage-dirs" aria-hidden="true"></div>
 
       <div class="hud-bottom">
-        <div class="hud-vitals">
+        <div class="hud-vitals comic-panel">
           <div class="vitals-label"><span>OPERATOR</span><b id="health-num">100</b></div>
           <div class="vitals-bar">
             <div id="health-fill" class="vitals-fill"></div>
@@ -68,8 +65,11 @@
           </div>
         </div>
 
-        <div class="hud-ammo">
-          <div class="weapon-name">MK-4 <b>VECTOR</b> <span>5.56×45</span></div>
+        <div class="hud-ammo comic-panel">
+          <div class="weapon-line">
+            <div class="weapon-name" id="weapon-name">MK-4 VECTOR</div>
+            <div class="weapon-role" id="weapon-role">ASSAULT RIFLE</div>
+          </div>
           <div class="ammo-row">
             <b id="ammo-mag">30</b>
             <span class="ammo-sep">/</span>
@@ -79,16 +79,22 @@
             <span id="fire-mode">AUTO</span>
             <span id="reload-bar-wrap" class="reload-wrap"><i id="reload-bar"></i></span>
           </div>
+          <div id="arsenal" class="arsenal">
+            <span class="slot active" data-weapon="vector"><b>1</b>VECTOR</span>
+            <span class="slot" data-weapon="breaker"><b>2</b>BREAKER</span>
+            <span class="slot" data-weapon="spark"><b>3</b>SPARK</span>
+          </div>
         </div>
       </div>
 
       <div id="killfeed" class="killfeed"></div>
+      <div id="chat-log" class="chat-log"></div>
+      <div id="player-list" class="player-list"></div>
+      <input id="chat-input" class="chat-input" maxlength="120" autocomplete="off" placeholder="SAY SOMETHING… (ENTER TO SEND)" />
 
       <div id="banner" class="banner">
-        <div class="banner-rule"></div>
         <div class="banner-title" id="banner-title"></div>
         <div class="banner-sub" id="banner-sub"></div>
-        <div class="banner-rule"></div>
       </div>
 
       <div id="toast" class="toast"></div>
@@ -96,14 +102,15 @@
 
     <!-- ===================== LOADING ===================== -->
     <div id="loading" class="screen">
-      <div class="loading-inner">
+      <div class="loading-inner cover">
         <div class="load-kicker">SECTOR 7 · CONTAINMENT FAILED</div>
         <h1 class="logo">AFTER<span>MATH</span></h1>
         <div class="load-bar"><i id="load-fill"></i></div>
         <div class="load-row">
-          <span id="load-label">INITIALISING RENDERER</span>
+          <span id="load-label">INKING THE PAPER</span>
           <span id="load-pct">0%</span>
         </div>
+        <div class="caption">ISSUE #1 · A BROWSER FPS IN FOUR COLOURS</div>
       </div>
     </div>
 
@@ -113,39 +120,81 @@
         <div class="menu-main">
           <div class="load-kicker">SECTOR 7 · SURVIVAL PROTOCOL</div>
           <h1 class="logo">AFTER<span>MATH</span></h1>
-          <p class="tagline">
-            The evacuation never came. Hostile sentinels sweep the compound.
-            Hold the arena, stack the bodies, and see how long you last.
-          </p>
+          <div class="caption-box">
+            <p class="tagline">
+              The evacuation never came. Ink-black sentinels sweep three ruined arenas.
+              Pick your weapon, hold the line, and see how many pages you survive.
+            </p>
+          </div>
 
           <button id="deploy-btn" class="deploy">
             <span class="deploy-key">DEPLOY</span>
             <span class="deploy-sub">ENTER THE ARENA</span>
           </button>
 
+          <div class="panel map-panel">
+            <div class="panel-title">CHOOSE YOUR BATTLEFIELD</div>
+            <div class="map-grid" id="map-group">
+              <button data-map="reactor" class="active">
+                <b>REACTOR YARD</b><span>ISSUE 01</span><em>WIDE OPEN · HEAVY COVER</em>
+              </button>
+              <button data-map="dockside">
+                <b>DOCKSIDE</b><span>ISSUE 02</span><em>CONTAINER CANYONS</em>
+              </button>
+              <button data-map="crossing">
+                <b>THE CROSSING</b><span>ISSUE 03</span><em>OVERPASS · TWO LEVELS</em>
+              </button>
+            </div>
+            <p class="panel-note"><b id="menu-map-name">REACTOR YARD</b> — <span id="menu-map-blurb">A sun-bleached containment yard. Wide sightlines, heavy cover, one very angry reactor.</span></p>
+          </div>
+
           <div class="controls-grid">
             <div><kbd>W A S D</kbd><span>Move</span></div>
             <div><kbd>MOUSE</kbd><span>Aim</span></div>
             <div><kbd>LMB</kbd><span>Fire</span></div>
             <div><kbd>RMB</kbd><span>Aim down sights</span></div>
-            <div><kbd>SHIFT</kbd><span>Sprint</span></div>
+            <div><kbd>1 2 3</kbd><span>Weapons</span></div>
+            <div><kbd>Q / WHEEL</kbd><span>Next weapon</span></div>
             <div><kbd>R</kbd><span>Reload</span></div>
+            <div><kbd>SHIFT</kbd><span>Sprint</span></div>
             <div><kbd>SPACE</kbd><span>Jump</span></div>
             <div><kbd>C</kbd><span>Crouch</span></div>
+            <div><kbd>T</kbd><span>Chat</span></div>
             <div><kbd>ESC</kbd><span>Pause</span></div>
           </div>
         </div>
 
         <div class="menu-side">
+          <div class="panel net-panel">
+            <div class="panel-title">MULTIPLAYER <span class="stamp">LAN / ONLINE</span></div>
+            <label class="field">
+              <span>CALLSIGN</span>
+              <input id="net-name" maxlength="16" value="OPERATOR" />
+            </label>
+            <label class="field">
+              <span>RELAY ADDRESS</span>
+              <input id="net-server" placeholder="192.168.1.20:8787 (blank = this host)" />
+            </label>
+            <div class="net-actions">
+              <button id="net-connect" class="chip solid">CONNECT</button>
+              <button id="net-disconnect" class="chip">LEAVE</button>
+            </div>
+            <div id="net-status" class="net-status idle">OFFLINE — RUN `npm run server`</div>
+            <p class="panel-note small">
+              Host runs <b>npm run server</b>, everyone else pastes the host's LAN address
+              (or a forwarded / tunnelled one) and connects. No account, no cloud.
+            </p>
+          </div>
+
           <div class="panel">
-            <div class="panel-title">RENDER PRESET</div>
+            <div class="panel-title">INK PRESET</div>
             <div class="segmented" id="quality-group">
               <button data-quality="cinematic" class="active">CINEMATIC</button>
               <button data-quality="balanced">BALANCED</button>
               <button data-quality="performance">PERFORMANCE</button>
             </div>
             <p class="panel-note" id="quality-note">
-              Soft shadows · bloom · SMAA · full atmospheric scattering. Best on a dedicated GPU.
+              Soft shadows · ink outlines · halftone · SMAA. Best on a dedicated GPU.
             </p>
           </div>
 
@@ -161,24 +210,24 @@
               <input id="volume" type="range" min="0" max="1" step="0.05" value="0.7" />
             </div>
             <div class="row-between small">
-              <span>Motion blur / film grain</span>
+              <span>Paper grain / halftone</span>
               <button id="fx-toggle" class="chip active">ON</button>
             </div>
           </div>
 
           <div class="panel panel-meta">
             <div><span>ENGINE</span><b>THREE.JS · WEBGL 2</b></div>
-            <div><span>MAP</span><b>COMPOUND / NIGHTFALL</b></div>
-            <div><span>BUILD</span><b>1.0.0</b></div>
+            <div><span>STYLE</span><b>COMIC · CEL · INK</b></div>
+            <div><span>BUILD</span><b>2.0.0</b></div>
           </div>
         </div>
       </div>
-      <div class="menu-footer">Click DEPLOY to capture your mouse · Press ESC at any time to release it.</div>
+      <div class="menu-footer">Click DEPLOY to capture your mouse · ESC releases it · T opens chat online.</div>
     </div>
 
     <!-- ===================== PAUSE ===================== -->
     <div id="pause" class="screen hidden">
-      <div class="pause-inner">
+      <div class="pause-inner cover">
         <div class="load-kicker">TACTICAL PAUSE</div>
         <h2 class="pause-title">STANDBY</h2>
         <div class="pause-stats">
@@ -200,9 +249,9 @@
 
     <!-- ===================== GAME OVER ===================== -->
     <div id="gameover" class="screen hidden">
-      <div class="pause-inner">
+      <div class="pause-inner cover">
         <div class="load-kicker danger">SIGNAL LOST</div>
-        <h2 class="pause-title danger">YOU DIED</h2>
+        <h2 class="pause-title danger">THE END?</h2>
         <div class="pause-stats">
           <div><span>WAVE REACHED</span><b id="over-wave">1</b></div>
           <div><span>ELIMINATIONS</span><b id="over-kills">0</b></div>
@@ -216,7 +265,7 @@
 
     <!-- ===================== ERROR ===================== -->
     <div id="error" class="screen hidden">
-      <div class="pause-inner">
+      <div class="pause-inner cover">
         <div class="load-kicker danger">RENDERER FAULT</div>
         <h2 class="pause-title danger">WEBGL UNAVAILABLE</h2>
         <p class="tagline" id="error-msg">This experience needs WebGL 2. Try an up-to-date Chrome, Edge, Firefox or Safari.</p>

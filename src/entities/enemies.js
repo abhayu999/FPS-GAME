@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getComicGradient } from '../gfx/textures.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = THREE.MathUtils.clamp;
@@ -99,22 +100,18 @@ class Drone {
   }
 
   buildModel() {
-    const metal = new THREE.MeshStandardMaterial({
-      color: 0x343a3e, roughness: 0.34, metalness: 1, envMapIntensity: 1.5,
+    const gradientMap = getComicGradient();
+    const metal = new THREE.MeshToonMaterial({ color: 0xbac6d0, gradientMap });
+    const armor = new THREE.MeshToonMaterial({
+      color: this.type === 'heavy' ? 0x2c3a52 : 0x4d6070, gradientMap,
     });
-    const armor = new THREE.MeshStandardMaterial({
-      color: 0x2b2f27, roughness: 0.55, metalness: 0.75, envMapIntensity: 1.1,
-    });
-    const trim = new THREE.MeshStandardMaterial({
-      color: 0x0f1112, roughness: 0.7, metalness: 0.4,
-    });
-    const emissive = new THREE.MeshStandardMaterial({
-      color: 0x120604, emissive: new THREE.Color(this.def.color), emissiveIntensity: 4.5,
-      roughness: 0.25, metalness: 0,
+    const trim = new THREE.MeshToonMaterial({ color: 0x14161c, gradientMap });
+    const emissive = new THREE.MeshToonMaterial({
+      color: 0x05070a, emissive: new THREE.Color(this.def.color), emissiveIntensity: 1.1, gradientMap,
     });
     this.flashMats = [metal, armor, trim];
     this.eyeMat = emissive;
-    this.baseEyeIntensity = 4.5;
+    this.baseEyeIntensity = 1.1;
 
     const bodyGeo = new THREE.IcosahedronGeometry(0.42, 2);
     const body = new THREE.Mesh(bodyGeo, metal);
@@ -220,9 +217,9 @@ class Drone {
     if (this.type === 'heavy') {
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(0.6, 0.035, 8, 32),
-        new THREE.MeshStandardMaterial({
-          color: 0x1a1a1a, emissive: new THREE.Color(0xff7a1e), emissiveIntensity: 2.2,
-          roughness: 0.3, metalness: 0.8,
+        new THREE.MeshToonMaterial({
+          color: 0x14161c, emissive: new THREE.Color(0xff7a1e), emissiveIntensity: 0.8,
+          gradientMap: getComicGradient(),
         }),
       );
       ring.rotation.x = Math.PI / 2;
@@ -357,10 +354,12 @@ class Drone {
     // obstacle avoidance (only obstacles tall enough to matter at hover height)
     const nx = this.group.position.x + wishX * this.def.speed * dt;
     const nz = this.group.position.z + wishZ * this.def.speed * dt;
-    let px = clamp(nx, -28.5, 28.5);
-    let pz = clamp(nz, -28.5, 28.5);
+    const limit = (manager.level.half ?? 48) - 3.5;
+    let px = clamp(nx, -limit, limit);
+    let pz = clamp(nz, -limit, limit);
     for (const c of manager.level.colliders) {
-      if (c.maxY < this.group.position.y - 0.6) continue;
+      if (c.maxY < this.group.position.y - 0.6) continue; // below the drone
+      if (c.minY > this.group.position.y + 0.8) continue; // roof / catwalk overhead
       const cx = clamp(px, c.minX, c.maxX);
       const cz = clamp(pz, c.minZ, c.maxZ);
       const ddx = px - cx;
@@ -395,8 +394,8 @@ class Drone {
       this.hitFlash = Math.max(0, this.hitFlash - dt * 5);
       const f = this.hitFlash;
       for (const m of this.flashMats) {
-        m.emissive.setRGB(f * 0.9, f * 0.75, f * 0.55);
-        m.emissiveIntensity = 1.5;
+        m.emissive.setRGB(f * 0.95, f * 0.8, f * 0.6);
+        m.emissiveIntensity = 0.9;
       }
     } else {
       for (const m of this.flashMats) m.emissiveIntensity = 0;
@@ -404,7 +403,7 @@ class Drone {
 
     // eye pulse + aim charge
     const charge = this.charging ? clamp(1 - this.chargeTimer / 0.45, 0, 1) : 0;
-    this.eyeMat.emissiveIntensity = this.baseEyeIntensity + charge * 12 + Math.sin(this.time * 6) * 0.5;
+    this.eyeMat.emissiveIntensity = this.baseEyeIntensity + charge * 3.2 + Math.sin(this.time * 6) * 0.18;
     this.eyeGlow.material.opacity = 0.6 + charge * 0.4;
     this.eyeGlow.scale.setScalar(1.05 + charge * 0.7);
 
@@ -651,7 +650,8 @@ export class EnemyManager {
       }
       let hitWorld = false;
       for (const c of this.level.colliders) {
-        if (pos.x > c.minX && pos.x < c.maxX && pos.z > c.minZ && pos.z < c.maxZ && pos.y < c.maxY) {
+        if (pos.x > c.minX && pos.x < c.maxX && pos.z > c.minZ && pos.z < c.maxZ &&
+            pos.y > c.minY && pos.y < c.maxY) {
           hitWorld = true;
           break;
         }

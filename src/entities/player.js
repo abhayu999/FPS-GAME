@@ -18,8 +18,10 @@ export class Player {
   constructor(camera, level) {
     this.camera = camera;
     this.level = level;
+    this.halfLimit = (level?.half ?? 32) - 1.6;
+    this.spawn = new THREE.Vector3(0, 0, (level?.half ?? 32) - 12);
 
-    this.position = new THREE.Vector3(0, 0, 24);
+    this.position = new THREE.Vector3().copy(this.spawn);
     this.velocity = new THREE.Vector3();
     this.yaw = Math.PI * 0.02;
     this.pitch = -0.02;
@@ -64,8 +66,23 @@ export class Player {
     this._wasGrounded = true;
   }
 
+  setLevel(level) {
+    this.level = level;
+    this.halfLimit = (level?.half ?? 32) - 1.6;
+    const spawns = level?.playerSpawns;
+    if (spawns?.length) this.spawn.copy(spawns[Math.floor(Math.random() * spawns.length)]);
+  }
+
+  teleport(pos) {
+    if (pos) this.spawn.copy(pos);
+    this.position.copy(this.spawn);
+    this.position.y = 0;
+    this.velocity.set(0, 0, 0);
+    this.grounded = true;
+  }
+
   reset() {
-    this.position.set(0, 0, 24);
+    this.position.copy(this.spawn);
     this.velocity.set(0, 0, 0);
     this.yaw = Math.PI * 0.02;
     this.pitch = -0.02;
@@ -239,7 +256,7 @@ export class Player {
       else break;
       this.velocity.x *= 0.1;
     }
-    this.position.x = clamp(nx, -HALF_LIMIT, HALF_LIMIT);
+    this.position.x = clamp(nx, -this.halfLimit, this.halfLimit);
 
     nz = this.position.z + dz;
     for (let i = 0; i < 4; i++) {
@@ -250,7 +267,7 @@ export class Player {
       else break;
       this.velocity.z *= 0.1;
     }
-    this.position.z = clamp(nz, -HALF_LIMIT, HALF_LIMIT);
+    this.position.z = clamp(nz, -this.halfLimit, this.halfLimit);
 
     // footsteps
     const horizontalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -330,4 +347,3 @@ export class Player {
   }
 }
 
-const HALF_LIMIT = 30.62;

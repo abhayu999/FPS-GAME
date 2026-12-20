@@ -26,6 +26,12 @@ export class HUD {
     this.bannerSub = $('banner-sub');
     this.toastEl = $('toast');
     this.lens = $('lens-overlay');
+    this.weaponName = $('weapon-name');
+    this.weaponRole = $('weapon-role');
+    this.powEl = $('pow');
+    this.chatLog = $('chat-log');
+    this.playerList = $('player-list');
+    this.netBadge = $('net-badge');
 
     this.bannerTimer = 0;
     this.toastTimer = 0;
@@ -147,6 +153,76 @@ export class HUD {
       div.style.opacity = '0';
       setTimeout(() => div.remove(), 420);
     }, 3800);
+  }
+
+  setWeapon(def) {
+    if (!def) return;
+    if (this.weaponName) this.weaponName.textContent = def.name;
+    if (this.weaponRole) this.weaponRole.textContent = def.role;
+    document.querySelectorAll('#arsenal .slot').forEach((el) => {
+      el.classList.toggle('active', el.dataset.weapon === def.id);
+    });
+  }
+
+  /** Comic onomatopoeia burst. */
+  pow(word) {
+    if (!this.powEl) return;
+    this.powEl.textContent = word;
+    this.powEl.classList.remove('pop');
+    void this.powEl.offsetWidth;
+    this.powEl.style.setProperty('--tilt', `${(Math.random() * 18 - 9).toFixed(1)}deg`);
+    this.powEl.style.setProperty('--x', `${(Math.random() * 10 - 5).toFixed(1)}%`);
+    this.powEl.classList.add('pop');
+  }
+
+  chat(name, text) {
+    if (!this.chatLog) return;
+    const line = document.createElement('div');
+    line.className = 'chat-line';
+    const who = document.createElement('b');
+    who.textContent = String(name).toUpperCase();
+    const body = document.createElement('span');
+    body.textContent = `: ${text}`;
+    line.append(who, body);
+    this.chatLog.appendChild(line);
+    while (this.chatLog.children.length > 6) this.chatLog.firstChild.remove();
+    setTimeout(() => {
+      line.style.transition = 'opacity .6s';
+      line.style.opacity = '0';
+      setTimeout(() => line.remove(), 650);
+    }, 7000);
+  }
+
+  resetChat() {
+    if (this.chatLog) this.chatLog.innerHTML = '';
+  }
+
+  setPlayers(players, selfId, latency) {
+    if (!this.playerList) return;
+    const list = (players || []).slice().sort((a, b) => (b.s || 0) - (a.s || 0));
+    this.playerList.innerHTML = '';
+    for (const p of list) {
+      const row = document.createElement('div');
+      row.className = `player-row${p.id === selfId ? ' self' : ''}`;
+      const nm = document.createElement('b');
+      nm.textContent = p.n + (p.id === selfId ? ' (YOU)' : '');
+      const st = document.createElement('span');
+      st.textContent = p.a ? `${p.k} K · ${p.s}` : 'DOWN';
+      row.append(nm, st);
+      this.playerList.appendChild(row);
+    }
+    if (this.netBadge) {
+      this.netBadge.textContent = list.length ? `ONLINE ${list.length} · ${latency || 0}MS` : 'OFFLINE';
+      this.netBadge.classList.toggle('on', list.length > 0);
+    }
+  }
+
+  setNetStatus(text, kind) {
+    const el = $('net-status');
+    if (el) {
+      el.textContent = text;
+      el.className = `net-status ${kind || ''}`;
+    }
   }
 
   setFps(fps) {

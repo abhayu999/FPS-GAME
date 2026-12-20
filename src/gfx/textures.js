@@ -128,6 +128,7 @@ function buildSurface(size, sampler, anisotropy = 4) {
   }
 
   return {
+    albedo,
     map: makeDataTexture(albedo, size, THREE.SRGBColorSpace, anisotropy),
     normalMap: makeDataTexture(normal, size, THREE.NoColorSpace, anisotropy),
     orm: makeDataTexture(orm, size, THREE.NoColorSpace, anisotropy),
@@ -382,55 +383,99 @@ function sandSample(u, v, px, py) {
 
 /* ------------------------------------------------------------------ materials */
 
-function standard(mat, opts = {}) {
-  const m = new THREE.MeshStandardMaterial({
+/* -------------------------------------------------------------- comic look */
+
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+/** Quantise a generated albedo into flat "printed" bands with a dot dither. */
+function posterizeAlbedo(albedo, size, levels = 6, saturation = 1.3, contrast = 1.12) {
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const o = (y * size + x) * 4;
+      let r = albedo[o] / 255;
+      let g = albedo[o + 1] / 255;
+      let b = albedo[o + 2] / 255;
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = l + (r - l) * saturation;
+      g = l + (g - l) * saturation;
+      b = l + (b - l) * saturation;
+      r = (r - 0.5) * contrast + 0.5;
+      g = (g - 0.5) * contrast + 0.5;
+      b = (b - 0.5) * contrast + 0.5;
+      const d = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * (0.9 / levels);
+      albedo[o] = Math.round(clamp01((Math.round(clamp01(r) * levels) / levels) + d) * 255);
+      albedo[o + 1] = Math.round(clamp01((Math.round(clamp01(g) * levels) / levels) + d) * 255);
+      albedo[o + 2] = Math.round(clamp01((Math.round(clamp01(b) * levels) / levels) + d) * 255);
+    }
+  }
+}
+
+let gradientMap = null;
+/** 5 hard cel bands shared by every toon material. */
+export function getComicGradient() {
+  if (gradientMap) return gradientMap;
+  const steps = [0.3, 0.52, 0.72, 0.88, 1.0];
+  const data = new Uint8Array(steps.length * 4);
+  steps.forEach((v, i) => {
+    data[i * 4] = v * 255;
+    data[i * 4 + 1] = v * 255;
+    data[i * 4 + 2] = v * 255;
+    data[i * 4 + 3] = 255;
+  });
+  gradientMap = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
+  gradientMap.minFilter = THREE.NearestFilter;
+  gradientMap.magFilter = THREE.NearestFilter;
+  gradientMap.generateMipmaps = false;
+  gradientMap.needsUpdate = true;
+  return gradientMap;
+}
+
+function toon(mat, opts = {}) {
+  const m = new THREE.MeshToonMaterial({
     map: mat.map,
     normalMap: mat.normalMap,
-    roughnessMap: mat.orm,
-    metalnessMap: mat.orm,
     aoMap: mat.orm,
-    roughness: opts.roughness ?? 1,
-    metalness: opts.metalness ?? 1,
-    aoMapIntensity: opts.ao ?? 0.9,
-    envMapIntensity: opts.env ?? 1,
+    aoMapIntensity: 0.8,
+    gradientMap: getComicGradient(),
     color: opts.color ?? 0xffffff,
   });
-  if (opts.normalScale) m.normalScale.set(opts.normalScale, opts.normalScale);
-  m.normalScale.setScalar(opts.normalScaleScalar ?? 1);
+  m.normalScale.setScalar(opts.normalScale ?? 0.45);
   return m;
 }
 
+/* ------------------------------------------------------------------ materials */
+
 export async function createMaterials(anisotropy = 4, onProgress = null) {
   const jobs = [
-    ['concrete', 512, concreteSample, { normalScale: 1.15 }],
-    ['floor', 512, floorSample, { normalScale: 1.2, env: 1.2 }],
-    ['wall', 512, wallSample, { normalScale: 1.1 }],
-    ['metal', 512, metalSample, { normalScale: 0.8, env: 1.35 }],
-    ['gunmetal', 256, gunmetalSample, { normalScale: 0.65, env: 1.5, color: 0xcfd3d6 }],
-    ['painted', 512, paintedSample, { normalScale: 0.9 }],
-    ['rust', 256, rustSample, { normalScale: 1.1 }],
-    ['wood', 512, woodSample, { normalScale: 1.0 }],
-    ['sandbag', 256, sandbagSample, { normalScale: 1.4 }],
-    ['containerTeal', 512, containerSample(0.1, 0.27, 0.3, 1001), { normalScale: 1.5, env: 1.1 }],
-    ['containerRed', 512, containerSample(0.42, 0.13, 0.09, 1101), { normalScale: 1.5, env: 1.1 }],
-    ['sand', 512, sandSample, { normalScale: 1.0, env: 0.8 }],
+    ['concrete', 512, concreteSample, { normalScale: 0.6 }],
+    ['floor', 512, floorSample, { normalScale: 0.55 }],
+    ['wall', 512, wallSample, { normalScale: 0.5 }],
+    ['metal', 512, metalSample, { normalScale: 0.4 }],
+    ['gunmetal', 256, gunmetalSample, { normalScale: 0.35 }],
+    ['painted', 512, paintedSample, { normalScale: 0.45 }],
+    ['rust', 256, rustSample, { normalScale: 0.6 }],
+    ['wood', 512, woodSample, { normalScale: 0.6 }],
+    ['sandbag', 256, sandbagSample, { normalScale: 0.7 }],
+    ['containerTeal', 512, containerSample(0.1, 0.27, 0.3, 1001), { normalScale: 0.7 }],
+    ['containerRed', 512, containerSample(0.42, 0.13, 0.09, 1101), { normalScale: 0.7 }],
+    ['sand', 512, sandSample, { normalScale: 0.5 }],
   ];
 
   const out = {};
   for (let i = 0; i < jobs.length; i++) {
     const [name, size, sampler, opts] = jobs[i];
     const surface = buildSurface(size, sampler, anisotropy);
-    out[name] = standard(surface, opts);
+    posterizeAlbedo(surface.albedo, size);
+    out[name] = toon(surface, opts);
     onProgress?.((i + 1) / jobs.length, name);
     // let the loading UI paint between surfaces
     await new Promise((r) => setTimeout(r, 0));
   }
 
-  out.lampGlass = new THREE.MeshStandardMaterial({
-    color: 0xffd9a0, emissive: 0xffb765, emissiveIntensity: 6, roughness: 0.3, metalness: 0,
-  });
-  out.rubber = new THREE.MeshStandardMaterial({ color: 0x121416, roughness: 0.78, metalness: 0.05 });
-  out.darkSteel = new THREE.MeshStandardMaterial({ color: 0x2b3136, roughness: 0.42, metalness: 1 });
+  out.lampGlass = new THREE.MeshBasicMaterial({ color: 0xfff0b0 });
+  out.rubber = new THREE.MeshToonMaterial({ color: 0x1f2024, gradientMap: getComicGradient() });
+  out.darkSteel = new THREE.MeshToonMaterial({ color: 0x4b5158, gradientMap: getComicGradient() });
+  out.ink = new THREE.MeshBasicMaterial({ color: 0x14131a });
   return out;
 }
 
@@ -447,93 +492,186 @@ function canvasTexture(size, draw, colorSpace = THREE.SRGBColorSpace) {
   return tex;
 }
 
+function strokePath(ctx, fill, stroke, width) {
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+}
+
+/** Generate the comic-book sprite atlas. */
 export function createSpriteTextures() {
   const glow = canvasTexture(128, (ctx, s) => {
     const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
     g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.25, 'rgba(255,235,200,0.65)');
-    g.addColorStop(0.55, 'rgba(255,180,90,0.18)');
+    g.addColorStop(0.3, 'rgba(255,240,200,0.55)');
+    g.addColorStop(0.62, 'rgba(255,190,90,0.16)');
     g.addColorStop(1, 'rgba(255,160,60,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, s, s);
   });
 
-  const flash = canvasTexture(128, (ctx, s) => {
+  // bold starburst: muzzle flashes, explosions, impact pops
+  const star = canvasTexture(256, (ctx, s) => {
     ctx.translate(s / 2, s / 2);
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, s * 0.5);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.2, 'rgba(255,238,190,0.85)');
-    g.addColorStop(0.5, 'rgba(255,160,60,0.22)');
-    g.addColorStop(1, 'rgba(255,120,40,0)');
-    ctx.fillStyle = g;
+    const points = 14;
     ctx.beginPath();
-    ctx.arc(0, 0, s * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-    // star spikes
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 4; i++) {
-      ctx.rotate(Math.PI / 4);
-      const lg = ctx.createLinearGradient(-s * 0.5, 0, s * 0.5, 0);
-      lg.addColorStop(0, 'rgba(255,190,110,0)');
-      lg.addColorStop(0.5, 'rgba(255,240,210,0.7)');
-      lg.addColorStop(1, 'rgba(255,190,110,0)');
-      ctx.fillStyle = lg;
-      ctx.fillRect(-s * 0.5, -1.2, s, 2.4);
+    for (let i = 0; i < points * 2; i++) {
+      const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+      const r = s * (i % 2 === 0 ? 0.46 : 0.19) * (0.82 + Math.random() * 0.3);
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     }
+    ctx.closePath();
+    strokePath(ctx, '#ffe25a', '#16141c', 9);
+    // hot core
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.15, 0, Math.PI * 2);
+    strokePath(ctx, '#fffbe8', '#16141c', 6);
   });
 
-  const smoke = canvasTexture(128, (ctx, s) => {
-    const img = ctx.createImageData(s, s);
-    for (let y = 0; y < s; y++) {
-      for (let x = 0; x < s; x++) {
-        const dx = (x / s - 0.5) * 2;
-        const dy = (y / s - 0.5) * 2;
-        const d = Math.hypot(dx, dy);
-        const n = fbm(x / s, y / s, 6, 6, 4, 4242);
-        const a = clamp01((1 - d) * 1.2) ** 1.7 * (0.45 + n * 0.8);
-        const o = (y * s + x) * 4;
-        img.data[o] = 220;
-        img.data[o + 1] = 214;
-        img.data[o + 2] = 205;
-        img.data[o + 3] = a * 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-  });
-
-  const hole = canvasTexture(128, (ctx, s) => {
+  // blue-white plasma burst
+  const starBlue = canvasTexture(256, (ctx, s) => {
     ctx.translate(s / 2, s / 2);
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, s / 2);
-    g.addColorStop(0, 'rgba(8,7,6,0.98)');
-    g.addColorStop(0.18, 'rgba(20,17,14,0.94)');
-    g.addColorStop(0.32, 'rgba(35,30,25,0.6)');
-    g.addColorStop(0.6, 'rgba(20,17,14,0.22)');
-    g.addColorStop(1, 'rgba(10,9,8,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(-s / 2, -s / 2, s, s);
-    // cracked rim
-    ctx.strokeStyle = 'rgba(28,24,20,0.55)';
-    for (let i = 0; i < 8; i++) {
+    const points = 12;
+    ctx.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+      const r = s * (i % 2 === 0 ? 0.44 : 0.18) * (0.8 + Math.random() * 0.3);
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    strokePath(ctx, '#9fd8ff', '#141a2c', 9);
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.14, 0, Math.PI * 2);
+    strokePath(ctx, '#ffffff', '#141a2c', 6);
+  });
+
+  // comic smoke puff
+  const puff = canvasTexture(256, (ctx, s) => {
+    const blobs = [
+      [0.5, 0.58, 0.24], [0.32, 0.6, 0.18], [0.68, 0.6, 0.18],
+      [0.42, 0.42, 0.19], [0.6, 0.42, 0.16], [0.5, 0.7, 0.2],
+    ];
+    ctx.beginPath();
+    for (const [x, y, r] of blobs) {
+      ctx.moveTo(x * s + r * s, y * s);
+      ctx.arc(x * s, y * s, r * s, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = '#f4f0e6';
+    ctx.fill();
+    ctx.strokeStyle = '#17151d';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    // inner shading arcs
+    ctx.strokeStyle = 'rgba(23,21,29,0.35)';
+    ctx.lineWidth = 4;
+    for (const [x, y, r] of blobs) {
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.3;
-      const r = s * (0.12 + Math.random() * 0.28);
-      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      ctx.lineWidth = 0.7;
+      ctx.arc(x * s, y * s, r * s * 0.72, 0.5, 2.4);
       ctx.stroke();
     }
   });
 
+  // ink bullet hole
+  const hole = canvasTexture(128, (ctx, s) => {
+    ctx.translate(s / 2, s / 2);
+    ctx.beginPath();
+    const spikes = 9;
+    for (let i = 0; i < spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2;
+      const r = s * (i % 2 === 0 ? 0.4 : 0.16) * (0.7 + Math.random() * 0.5);
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    strokePath(ctx, '#17151d', '#17151d', 4);
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.1, 0, Math.PI * 2);
+    ctx.fillStyle = '#000000';
+    ctx.fill();
+  });
+
+  // impact ring
   const ring = canvasTexture(128, (ctx, s) => {
     ctx.translate(s / 2, s / 2);
-    ctx.strokeStyle = 'rgba(255,220,180,1)';
-    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.arc(0, 0, s * 0.4, 0, Math.PI * 2);
+    ctx.arc(0, 0, s * 0.36, 0, Math.PI * 2);
+    ctx.strokeStyle = '#fff4d0';
+    ctx.lineWidth = 16;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.36, 0, Math.PI * 2);
+    ctx.strokeStyle = '#17151d';
+    ctx.lineWidth = 4;
     ctx.stroke();
   });
 
-  return { glow, flash, smoke, hole, ring };
+  // puffy sky cloud with heavy ink
+  const cloud = canvasTexture(512, (ctx, s) => {
+    const blobs = [
+      [0.5, 0.62, 0.17], [0.33, 0.66, 0.13], [0.67, 0.66, 0.14],
+      [0.42, 0.48, 0.14], [0.58, 0.5, 0.12], [0.24, 0.7, 0.09], [0.76, 0.7, 0.1],
+    ];
+    ctx.beginPath();
+    for (const [x, y, r] of blobs) {
+      ctx.moveTo(x * s + r * s, y * s);
+      ctx.arc(x * s, y * s, r * s, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = '#fdf6e3';
+    ctx.fill();
+    ctx.strokeStyle = '#1b1a22';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    ctx.save();
+    ctx.fillStyle = 'rgba(150,178,206,0.35)';
+    ctx.translate(s * 0.52, s * 0.75);
+    ctx.scale(1, 0.23);
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // comic sun with rays
+  const sun = canvasTexture(256, (ctx, s) => {
+    ctx.translate(s / 2, s / 2);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const w = 0.12;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a - w) * s * 0.22, Math.sin(a - w) * s * 0.22);
+      ctx.lineTo(Math.cos(a) * s * 0.49, Math.sin(a) * s * 0.49);
+      ctx.lineTo(Math.cos(a + w) * s * 0.22, Math.sin(a + w) * s * 0.22);
+      ctx.closePath();
+      ctx.fillStyle = '#ffd23f';
+      ctx.fill();
+      ctx.strokeStyle = '#1b1a22';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff3b0';
+    ctx.fill();
+    ctx.strokeStyle = '#1b1a22';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+  });
+
+  return { glow, flash: star, star, starBlue, smoke: puff, puff, hole, ring, cloud, sun };
 }
 
 /* ------------------------------------------------------------------ uv utils */

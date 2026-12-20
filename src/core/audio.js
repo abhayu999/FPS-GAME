@@ -228,6 +228,28 @@ export class AudioEngine {
     this.noiseHit({ duration: 0.5, freq: 900, freqEnd: 180, gain: 0.1, type: 'lowpass', delay: 0.09, reverb: 0.5 });
   }
 
+  shotgun() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    // wide, chesty boom
+    this.noiseHit({ duration: 0.1, freq: 5600, freqEnd: 1800, q: 0.6, gain: 0.55, type: 'bandpass', reverb: 0.2 });
+    this.noiseHit({ duration: 0.4, freq: 1500, freqEnd: 140, q: 0.7, gain: 0.9, type: 'lowpass', reverb: 0.6, playbackRate: 0.82 });
+    this.tone({ freq: 94, freqEnd: 34, duration: 0.28, gain: 0.8, type: 'sine', reverb: 0.3 });
+    // pump action
+    this.noiseHit({ duration: 0.07, freq: 2200, q: 3, gain: 0.14, type: 'bandpass', delay: 0.36, reverb: 0.05 });
+    this.noiseHit({ duration: 0.09, freq: 1500, q: 2, gain: 0.1, type: 'bandpass', delay: 0.44, reverb: 0.05 });
+  }
+
+  plasma() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    // zappy capacitor discharge
+    this.tone({ freq: 1650, freqEnd: 240, duration: 0.15, gain: 0.3, type: 'sawtooth', reverb: 0.18 });
+    this.tone({ freq: 320, freqEnd: 1200, duration: 0.09, gain: 0.22, type: 'square', delay: 0.02, reverb: 0.1 });
+    this.noiseHit({ duration: 0.16, freq: 4200, freqEnd: 1800, q: 1.4, gain: 0.4, type: 'bandpass', reverb: 0.3 });
+    this.tone({ freq: 78, freqEnd: 42, duration: 0.14, gain: 0.4, type: 'sine', reverb: 0.15 });
+  }
+
   dryFire() {
     this.noiseHit({ duration: 0.035, freq: 2600, q: 4, gain: 0.18, type: 'bandpass', reverb: 0 });
   }

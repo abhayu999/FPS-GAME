@@ -1,11 +1,18 @@
 import * as THREE from 'three';
+import { Level } from './world/level.js';
 import { Player } from './entities/player.js';
+import { Avatar } from './entities/avatar.js';
+import { NetClient } from './net/client.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = THREE.MathUtils.clamp;
 
 const SETTINGS_KEY = 'aftermath.settings.v1';
-const DEFAULT_SETTINGS = { sensitivity: 1, volume: 0.7, quality: 'cinematic', fx: true };
+const IMMEDIATE_WORDS = ['BLAM!', 'KRAK!', 'FWOOM!', 'ZZAP!', 'THOOM!', 'POW!'];
+const DEFAULT_SETTINGS = {
+  sensitivity: 1, volume: 0.7, quality: 'cinematic', fx: true,
+  name: 'OPERATOR', server: '', map: 'reactor',
+};
 
 function loadSettings() {
   try {
@@ -29,6 +36,8 @@ export class Game {
     this.enemies = ctx.enemies;
     this.hud = ctx.hud;
     this.atmosphere = ctx.atmosphere;
+    this.materials = ctx.materials;
+    this.sprites = ctx.sprites;
 
     this.settings = loadSettings();
     this.state = 'menu';
@@ -36,6 +45,7 @@ export class Game {
       forward: false, back: false, left: false, right: false,
       sprint: false, crouch: false, jump: false,
       fire: false, ads: false, reload: false,
+      nextWeapon: false, prevWeapon: false, switchTo: null,
     };
 
     this.player = new Player(this.camera, this.level);
@@ -51,14 +61,19 @@ export class Game {
     this.player.onDamage = (amount, pos) => this.onPlayerDamaged(amount, pos);
 
     this.weapon.onSound = (kind) => {
-      if (kind === 'shot') this.audio.gunshot();
+      if (kind === 'shot' || kind === 'rifle') this.audio.gunshot();
+      else if (kind === 'shotgun') this.audio.shotgun();
+      else if (kind === 'plasma') this.audio.plasma();
       else if (kind === 'dry') this.audio.dryFire();
       else if (kind === 'reload-out') this.audio.reload('out');
       else if (kind === 'reload-in') this.audio.reload('in');
       else this.audio.reload('end');
     };
     this.weapon.onRecoil = (pitch, yaw) => this.player.addRecoil(pitch, yaw);
-    this.weapon.onFire = (spread) => this.handleShot(spread);
+    this.weapon.onFire = (spread, shot) => this.handleShot(spread, shot);
+    this.weapon.onSwitch = (def) => {
+      this.hud.setWeapon(def);
+    };
 
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 160;
@@ -102,6 +117,13 @@ export class Game {
     this.aimX = 0;
     this.aimY = 0;
 
+    this.net = new NetClient();
+    this.avatars = new Map();
+    this.multiplayer = false;
+    this.netTimer = 0;
+    this.chatOpen = false;
+
+    this.bindNet();
     this.bindUI();
     this.bindInput();
     this.applySettingsToUI();
@@ -115,6 +137,112 @@ export class Game {
     $('pause').classList.add('hidden');
     $('gameover').classList.add('hidden');
     this.post.viewmodelPass.enabled = false;
+  }
+
+  /** Swap the live arena without reloading the page. */
+  setMap(id) {
+    if (!id || id === this.level.mapId) return;
+    const old = this.level;
+    this.level = new Level(this.scene, this.materials, this.sprites, id);
+    old.dispose();
+    this.player.setLevel(this.level);
+    this.player.teleport();
+    this.enemies.level = this.level;
+    this.enemies.reset();
+    this.effects.clear();
+    this.atmosphere.applyPalette(this.level.map.palette);
+    try { localStorage.setItem('aftermath.map', id); } catch { /* ignore */ }
+    document.querySelectorAll('#map-group button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.map === id);
+    });
+    $('menu-map-name').textContent = this.level.map.name;
+    $('menu-map-blurb').textContent = this.level.map.blurb;
+    if (this.multiplayer) {
+      this.disconnectMultiplayer();
+      this.connectMultiplayer(this.settings.server);
+    }
+    this.hud.toast(`${this.level.map.name} — ${this.level.map.issue}`, 3);
+  }
+
+  /* -------------------------------------------------------------- network */
+
+  bindNet() {
+    this.net.onPlayers = (players) => this.syncAvatars(players);
+    this.net.onStatus = (text, kind) => {
+      this.hud.setNetStatus(text, kind);
+      $('net-status').textContent = text;
+      $('net-status').className = `net-status ${kind || ''}`;
+    };
+    this.net.onHit = (msg) => {
+      if (this.state === 'playing') {
+        this.player.takeDamage(msg.damage, null);
+        this.hud.toast(`${msg.name || 'OPERATOR'} HIT YOU · -${Math.round(msg.damage)}`, 1.6);
+      }
+    };
+    this.net.onChat = (msg) => this.hud.chat(msg.name, msg.text);
+    this.net.onShot = (msg) => {
+      const avatar = this.avatars.get(msg.id);
+      if (!avatar) return;
+      avatar.flashMuzzle(msg.c);
+      const from = avatar.headPosition(new THREE.Vector3());
+      this.audio.whizz(from, 0.7);
+    };
+    this.net.onWave = () => {};
+    this.net.onWelcome = () => this.hud.resetChat();
+  }
+
+  connectMultiplayer(input) {
+    this.multiplayer = true;
+    this.net.map = this.level.mapId;
+    this.net.connect(input, this.settings.name, this.level.mapId);
+  }
+
+  disconnectMultiplayer() {
+    this.multiplayer = false;
+    this.net.disconnect();
+    for (const avatar of this.avatars.values()) avatar.dispose();
+    this.avatars.clear();
+    this.hud.setNetStatus('OFFLINE', 'idle');
+  }
+
+  syncAvatars(players) {
+    const seen = new Set();
+    for (const p of players) {
+      if (p.id === this.net.id) continue;
+      seen.add(p.id);
+      let avatar = this.avatars.get(p.id);
+      if (!avatar) {
+        avatar = new Avatar(this.scene, p.n);
+        this.avatars.set(p.id, avatar);
+        this.hud.feed(`<b>${p.n}</b> · <em>LINKED IN</em>`);
+      }
+      avatar.setTarget(p);
+    }
+    for (const [id, avatar] of this.avatars) {
+      if (seen.has(id)) continue;
+      avatar.dispose();
+      this.avatars.delete(id);
+    }
+    this.hud.setPlayers(players, this.net.id, this.net.latency);
+  }
+
+  updateAvatars(dt) {
+    for (const avatar of this.avatars.values()) avatar.update(dt, this.camera);
+  }
+
+  toggleChat(open) {
+    const input = $('chat-input');
+    this.chatOpen = open ?? !this.chatOpen;
+    if (this.chatOpen) {
+      input.classList.add('show');
+      input.focus();
+      this.input.fire = false;
+      this.input.ads = false;
+    } else {
+      input.classList.remove('show');
+      input.blur();
+      if (document.activeElement === input) this.canvas.focus?.();
+    }
   }
 
   /* -------------------------------------------------------------------- UI */
@@ -157,6 +285,44 @@ export class Game {
         this.saveSettings();
       });
     });
+
+    $('net-connect').addEventListener('click', () => {
+      const server = $('net-server').value.trim();
+      const name = ($('net-name').value.trim() || 'OPERATOR').slice(0, 16);
+      this.settings.server = server;
+      this.settings.name = name;
+      this.saveSettings();
+      this.multiplayer = true;
+      $('net-status').textContent = 'LINKING…';
+      $('net-status').className = 'net-status pending';
+      this.net.map = this.level.mapId;
+      this.net.connect(server, name, this.level.mapId);
+    });
+    $('net-disconnect').addEventListener('click', () => {
+      this.disconnectMultiplayer();
+      $('net-status').textContent = 'OFFLINE';
+      $('net-status').className = 'net-status idle';
+    });
+    $('chat-input').addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Enter') {
+        const text = e.target.value.trim();
+        if (text) this.net.sendChat(text);
+        e.target.value = '';
+        this.toggleChat(false);
+      } else if (e.code === 'Escape') {
+        e.target.value = '';
+        this.toggleChat(false);
+      }
+    });
+    document.querySelectorAll('#map-group button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.uiClick();
+        this.setMap(btn.dataset.map);
+      });
+    });
+    $('net-server').value = this.settings.server || '';
+    $('net-name').value = this.settings.name || 'OPERATOR';
 
     $('fx-toggle').addEventListener('click', () => {
       this.settings.fx = !this.settings.fx;
@@ -231,7 +397,8 @@ export class Game {
   bindInput() {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F5' || e.code === 'F12') return;
-      if (['Space', 'Tab', 'KeyR', 'KeyC'].includes(e.code)) e.preventDefault();
+      if (this.chatOpen && document.activeElement === $('chat-input')) return;
+      if (['Space', 'Tab', 'KeyR', 'KeyC', 'Digit1', 'Digit2', 'Digit3'].includes(e.code)) e.preventDefault();
       const i = this.input;
       if (e.repeat) return;
       switch (e.code) {
@@ -243,9 +410,21 @@ export class Game {
         case 'ControlLeft': case 'KeyC': i.crouch = true; break;
         case 'Space': i.jump = true; break;
         case 'KeyR': i.reload = true; break;
+        case 'Digit1': i.switchTo = 0; break;
+        case 'Digit2': i.switchTo = 1; break;
+        case 'Digit3': i.switchTo = 2; break;
+        case 'KeyQ': i.switchTo = null; i.nextWeapon = true; break;
+        case 'KeyT': if (this.state === 'playing' && this.multiplayer) this.toggleChat(true); break;
+        case 'Enter': if (this.state === 'playing' && this.multiplayer && !this.chatOpen) this.toggleChat(true); break;
         default: break;
       }
     });
+
+    window.addEventListener('wheel', (e) => {
+      if (this.state !== 'playing') return;
+      if (e.deltaY > 0) this.input.nextWeapon = true;
+      else if (e.deltaY < 0) this.input.prevWeapon = true;
+    }, { passive: true });
 
     window.addEventListener('keyup', (e) => {
       const i = this.input;
@@ -258,6 +437,7 @@ export class Game {
         case 'ControlLeft': case 'KeyC': i.crouch = false; break;
         case 'Space': i.jump = false; break;
         case 'KeyR': i.reload = false; break;
+        case 'KeyQ': i.nextWeapon = false; break;
         default: break;
       }
     });
@@ -427,9 +607,13 @@ export class Game {
     this.hud.killfeed.innerHTML = '';
     this.hud.setVitals(100, 100);
     this.hud.setAmmo(this.weapon.mag, this.weapon.reserve, false, 0);
+    this.hud.setWeapon(this.weapon.def);
+    this.weapon.setIndex(0, true);
     this.hud.setScore(0, 0);
-    this.hud.feed('<b>MK-4</b> · <em>WEAPONS FREE</em>');
-    this.hud.toast('SECTOR 7 — SURVIVE THE SENTINEL SWARM', 4.5);
+    this.hud.setPlayers(this.net.players, this.net.id, this.net.latency);
+    this.hud.feed(`<b>${this.weapon.def.name}</b> · <em>WEAPONS FREE</em>`);
+    if (this.multiplayer) this.hud.toast('MULTIPLAYER · THE ARENA IS SHARED', 3);
+    this.hud.toast(`${this.level.map.name} — ${this.level.map.blurb}`, 5);
     this.startWave(1);
     this.spawnTimer = 2.2;
 
@@ -508,7 +692,9 @@ export class Game {
       this.hud.setScore(this.score, this.kills);
       this.hud.banner('WAVE CLEARED', `+${bonus} · RESUPPLY INBOUND`, 2.8);
       this.audio.pickup();
-      this.weapon.reserve = Math.min(this.weapon.maxReserve, this.weapon.reserve + 60);
+      this.weapon.slots.forEach((slot) => {
+        slot.reserve = Math.min(slot.def.maxReserve, slot.reserve + Math.round(slot.def.mag * 2));
+      });
       this.player.health = Math.min(this.player.maxHealth, this.player.health + 25);
       this.hud.toast('AMMO +60 · HEALTH +25', 2.4);
     }
@@ -538,68 +724,110 @@ export class Game {
 
   /* -------------------------------------------------------------- shooting */
 
-  handleShot(spread) {
+  handleShot(spread, shot = {}) {
     // camera matrices must be current for the muzzle transform
     this.camera.updateMatrixWorld(true);
     this.weapon.camera.updateMatrixWorld(true);
     this.weapon.group.updateMatrixWorld(true);
 
+    const pellets = shot.pellets ?? 1;
+    const coreDamage = shot.damage ?? 74;
+    const bodyDamage = shot.bodyDamage ?? 30;
+    const tracerColor = shot.tracer ?? 0xffe6b8;
+    const weaponName = shot.name ?? this.weapon.def.name;
+
     this._origin.copy(this.camera.position);
     this.player.getViewDirection(this._dir);
-
-    // cone spread
-    const angle = Math.random() * Math.PI * 2;
-    const radius = Math.sqrt(Math.random()) * spread;
-    const right = this._right.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
-    const up = this._toSource.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
-    this._dir.addScaledVector(right, Math.cos(angle) * radius).addScaledVector(up, Math.sin(angle) * radius).normalize();
-
-    this.raycaster.set(this._origin, this._dir);
-    this.raycaster.far = 160;
-    const worldHits = this.raycaster.intersectObjects(this.level.shootables, false);
-    const worldDist = worldHits.length ? worldHits[0].distance : 160;
-    const enemyHit = this.enemies.raycast(this._origin, this._dir, worldDist);
-
     const muzzle = this.weapon.getMuzzleWorld(this.camera, this._muzzle);
+
     this.effects.muzzleFlash(muzzle, this._dir);
     this.effects.ejectShell(this.camera);
-    this.player.addShake(0.08);
+    if (this.multiplayer) this.net.sendShot(this._dir, tracerColor, this.weapon.def.id);
+    this.player.addShake(0.06 + (pellets > 1 ? 0.16 : 0));
 
-    if (enemyHit) {
-      const point = this._point.copy(this._origin).addScaledVector(this._dir, enemyHit.distance);
-      this.weapon.shotsHit++;
-      const damage = enemyHit.core ? 74 : 30;
-      const result = enemyHit.enemy.takeDamage(damage, point, enemyHit.core);
-      this.effects.impact(point, this._toSource.copy(this._dir).negate(), 'metal', this.camera, false);
-      this.effects.tracer(muzzle, point, 0xffe6b8, 0.013);
+    let anyHit = false;
+    for (let p = 0; p < pellets; p++) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.sqrt(Math.random()) * spread * (pellets > 1 ? 1 + Math.random() * 0.5 : 1);
+      const right = this._right.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      const up = this._toSource.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+      this._dir
+        .addScaledVector(right, Math.cos(angle) * radius)
+        .addScaledVector(up, Math.sin(angle) * radius)
+        .normalize();
+
+      this.raycaster.set(this._origin, this._dir);
+      this.raycaster.far = 190;
+      const worldHits = this.raycaster.intersectObjects(this.level.shootables, false);
+      const worldDist = worldHits.length ? worldHits[0].distance : 190;
+      const enemyHit = this.enemies.raycast(this._origin, this._dir, worldDist);
+
+      if (enemyHit) {
+        anyHit = true;
+        const point = this._point.copy(this._origin).addScaledVector(this._dir, enemyHit.distance);
+        this.weapon.shotsHit++;
+        const damage = enemyHit.core ? coreDamage : bodyDamage;
+        const result = enemyHit.enemy.takeDamage(damage, point, enemyHit.core);
+        this.effects.impact(point, this._toSource.copy(this._dir).negate(), 'metal', this.camera, false);
+        this.effects.tracer(muzzle, point, tracerColor, 0.013);
+        if (result.killed) this.onEnemyKilled(enemyHit.enemy, enemyHit.core, weaponName);
+        continue;
+      }
+
+      // opposing operators
+      if (this.multiplayer && this.avatars.size) {
+        const groups = [...this.avatars.values()].map((a) => a.group);
+        const avatarHits = this.raycaster.intersectObjects(groups, true);
+        if (avatarHits.length && avatarHits[0].distance < worldDist) {
+          const hit = avatarHits[0];
+          let node = hit.object;
+          let owner = null;
+          while (node && !owner) {
+            for (const [id, av] of this.avatars) if (av.group === node) owner = { id, av };
+            node = node.parent;
+          }
+          if (owner && !owner.av.dead) {
+            anyHit = true;
+            this.net.sendHit(owner.id, Math.round(coreDamage * 0.5));
+            this.effects.tracer(muzzle, hit.point, tracerColor, 0.013);
+            this.effects.impact(hit.point, this._toSource.copy(this._dir).negate(), 'metal', this.camera, false);
+            continue;
+          }
+        }
+      }
+
+      if (worldHits.length) {
+        const hit = worldHits[0];
+        const mat = Array.isArray(hit.object.material) ? hit.object.material[0] : hit.object.material;
+        const metalness = mat?.metalness ?? 0;
+        const kind = metalness > 0.55 ? 'metal' : 'concrete';
+        this.effects.tracer(muzzle, hit.point, tracerColor, 0.012);
+        this.effects.impact(
+          hit.point,
+          hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : this._toSource.copy(this._dir).negate(),
+          kind,
+          this.camera,
+        );
+      } else {
+        this.effects.tracer(muzzle, this._point.copy(this._origin).addScaledVector(this._dir, 120), tracerColor, 0.01);
+      }
+    }
+
+    if (anyHit) {
       this.hud.hitmarker(false);
       this.audio.hitmarker();
-      if (result.killed) this.onEnemyKilled(enemyHit.enemy, enemyHit.core);
-      return;
     }
-
-    if (worldHits.length) {
-      const hit = worldHits[0];
-      const mat = Array.isArray(hit.object.material) ? hit.object.material[0] : hit.object.material;
-      const metalness = mat?.metalness ?? 0;
-      const kind = metalness > 0.55 ? 'metal' : 'concrete';
-      this.effects.tracer(muzzle, hit.point, 0xffe6b8, 0.012);
-      this.effects.impact(hit.point, hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : this._toSource.copy(this._dir).negate(), kind, this.camera);
-      return;
-    }
-
-    // shot into the sky
-    this.effects.tracer(muzzle, this._point.copy(this._origin).addScaledVector(this._dir, 90), 0xffe6b8, 0.01);
   }
 
-  onEnemyKilled(enemy, core) {
+  onEnemyKilled(enemy, core, weaponName = this.weapon.def.name) {
     const extra = core ? 60 : 0;
     this.score += enemy.def.score + extra;
     this.kills++;
     this.hud.setScore(this.score, this.kills);
     this.hud.hitmarker(true);
-    this.hud.feed(`<b>MK-4</b> · <em>${enemy.def.name}</em> +${enemy.def.score + extra}`);
+    this.hud.feed(`<b>${weaponName}</b> · <em>${enemy.def.name}</em> +${enemy.def.score + extra}`);
     this.audio.killConfirm();
+    this.hud.pow(IMMEDIATE_WORDS[Math.floor(Math.random() * IMMEDIATE_WORDS.length)]);
     this.effects.explosion(enemy.center, enemy.type === 'heavy' ? 1.5 : 0.95, this.camera);
 
     const dist = this.player.position.distanceTo(enemy.center);
@@ -672,7 +900,18 @@ export class Game {
 
     this.camera.updateMatrixWorld(true);
     this.weapon.update(dt, this.player, this.input, active);
+    this.updateAvatars(dt);
+    if (this.multiplayer && this.net.connected && active) {
+      this.netTimer += dt;
+      if (this.netTimer > 1 / 15) {
+        this.netTimer = 0;
+        this.net.sendState(this.player, this.weapon.def.id, this.player.health);
+        this.net.sendScore(this.score, this.kills);
+      }
+    }
     if (this.input.reload) this.input.reload = false;
+    if (this.input.nextWeapon) this.input.nextWeapon = false;
+    if (this.input.prevWeapon) this.input.prevWeapon = false;
     this.enemies.update(dt, this.player, active);
 
     if (active) {
@@ -728,7 +967,7 @@ export class Game {
 
   updateHud(dt) {
     this.hud.setVitals(this.player.health, this.player.maxHealth);
-    this.hud.setAmmo(this.weapon.mag, this.weapon.reserve, this.weapon.reloading, this.weapon.reloadT / 2.15);
+    this.hud.setAmmo(this.weapon.mag, this.weapon.reserve, this.weapon.reloading, this.weapon.reloadT / this.weapon.reloadDuration);
     this.hud.setCrosshair(this.weapon.spread + this.player.moveSpeedNorm * 0.004, this.camera.fov, this.weapon.adsBlend);
     this.hud.setObjective(this.wave, this.pendingSpawns + this.enemies.aliveCount);
 
@@ -756,13 +995,14 @@ export class Game {
   }
 
   updateMenuCamera(dt) {
-    this.menuAngle += dt * 0.045;
-    const r = 23;
+    // high establishing orbit: a splash-page view of the whole arena
+    this.menuAngle += dt * 0.035;
+    const r = 62;
     const x = Math.cos(this.menuAngle) * r;
     const z = Math.sin(this.menuAngle) * r;
-    this.camera.position.set(x, 6.4 + Math.sin(this.menuAngle * 2.1) * 0.5, z);
-    this.camera.lookAt(0, 2.1, 0);
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 62, 4, dt);
+    this.camera.position.set(x, 27 + Math.sin(this.menuAngle * 1.7) * 2.5, z);
+    this.camera.lookAt(0, 2.5, 0);
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 58, 4, dt);
     this.camera.updateProjectionMatrix();
   }
 

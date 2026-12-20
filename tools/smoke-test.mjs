@@ -61,11 +61,16 @@ function make2D() {
     createRadialGradient: () => grad,
     createLinearGradient: () => grad,
     fillRect() {}, strokeRect() {}, clearRect() {},
-    beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {}, translate() {}, rotate() {}, save() {}, restore() {},
+    beginPath() {}, arc() {}, ellipse() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {},
+    translate() {}, rotate() {}, scale() {}, save() {}, restore() {}, setTransform() {}, setLineDash() {},
+    quadraticCurveTo() {}, bezierCurveTo() {}, rect() {}, clip() {},
+    measureText: (t) => ({ width: String(t).length * 8 }),
     createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
     putImageData() {}, getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    drawImage() {}, fillText() {},
-    set fillStyle(v) {}, set strokeStyle(v) {}, set lineWidth(v) {}, set globalCompositeOperation(v) {}, set font(v) {},
+    drawImage() {}, fillText() {}, strokeText() {},
+    set fillStyle(v) {}, set strokeStyle(v) {}, set lineWidth(v) {}, set globalCompositeOperation(v) {},
+    set font(v) {}, set textAlign(v) {}, set textBaseline(v) {}, set lineCap(v) {}, set lineJoin(v) {},
+    set shadowColor(v) {}, set shadowBlur(v) {}, set globalAlpha(v) {},
   };
 }
 
@@ -118,6 +123,8 @@ const { Weapon } = await import('../src/entities/weapon.js');
 const { EnemyManager } = await import('../src/entities/enemies.js');
 const { AudioEngine } = await import('../src/core/audio.js');
 const { HUD } = await import('../src/ui/hud.js');
+const { Avatar } = await import('../src/entities/avatar.js');
+const { MAPS } = await import('../src/world/maps.js');
 const { Game } = await import('../src/game.js');
 
 const results = [];
@@ -157,7 +164,19 @@ check('effects pools', () => `${effects.sparks.capacity} sparks · ${effects.dec
 
 const weapon = new Weapon(null);
 weapon.setAspect(16 / 9);
-check('weapon model', () => `${weapon.model.children.length} rig groups`);
+check('weapon model', () => `${weapon.slots.length} weapons · ${weapon.rig.children.length} rigs`);
+check('weapon roster', () => weapon.slots.map((s) => s.def.name).join(' / '));
+
+// every arena must build with walkable colliders and spawns
+const arenaReport = [];
+for (const mapId of ['reactor', 'dockside', 'crossing']) {
+  const arena = new Level(scene, materials, sprites, mapId);
+  const elevated = arena.colliders.filter((c) => c.minY > 0.6).length;
+  arenaReport.push(`${mapId}:${arena.colliders.length}c/${elevated}e/${arena.spawnPoints.length}s`);
+  arena.dispose();
+}
+check('map catalogue', () => arenaReport.join(' · '));
+check('map metadata', () => Object.values(MAPS).map((m) => `${m.name} ${m.size}m`).join(' · '));
 
 const enemies = new EnemyManager(scene, level, materials, sprites, effects, audio);
 const hud = new HUD();
@@ -180,6 +199,7 @@ const post = {
 
 const game = new Game({
   canvas: viewport, renderer, scene, camera, post, audio, level, effects, weapon, enemies, hud, atmosphere,
+  materials, sprites,
 });
 check('game constructed', () => game.state);
 
@@ -233,7 +253,7 @@ for (let i = 0; i < 90; i++) {
 game.input.fire = false;
 check('automatic fire', () => `mag ${magBefore} -> ${weapon.mag}`);
 
-weapon.mag = 2;
+weapon.slot.mag = 2;
 weapon.startReload();
 check('reload starts', () => `${weapon.reloading}`);
 for (let i = 0; i < 180; i++) game.update(1 / 60);
@@ -243,6 +263,22 @@ check('reload completes', () => `mag=${weapon.mag} reserve=${weapon.reserve} rel
 game.player.takeDamage(200, new THREE.Vector3(2, 2, 2));
 for (let i = 0; i < 200; i++) game.update(1 / 60);
 check('death flow', () => `state=${game.state} alive=${game.player.alive}`);
+
+// weapon switching + shotgun pellet burst
+game.startRun();
+weapon.setIndex(1, true);
+game.input.fire = true;
+for (let i = 0; i < 6; i++) game.update(1 / 60);
+game.input.fire = false;
+check('weapon switch + shotgun', () => `${weapon.def.name} mag=${weapon.mag} pellets=${weapon.def.pellets} shots=${weapon.shotsFired}`);
+check('avatar rig', () => {
+  const av = new Avatar(scene, 'TEST');
+  av.setTarget({ x: 2, y: 0, z: 2, r: 1, p: 0, hp: 50, a: 1 });
+  for (let i = 0; i < 30; i++) av.update(1 / 60, camera);
+  const ok = av.group.position.x > 0.5;
+  av.dispose();
+  return `interpolated=${ok} speed=${av.speed.toFixed(2)}`;
+});
 
 // restart and return to menu
 game.startRun();
@@ -291,14 +327,14 @@ game.player.yaw = 0;
 game.input.forward = true;
 for (let i = 0; i < 90; i++) game.update(1 / 60);
 game.input.forward = false;
-check('wall blocks player', () => `z=${game.player.position.z.toFixed(2)} (arena edge -30.2)`);
+check('wall blocks player', () => `z=${game.player.position.z.toFixed(2)} (arena edge ${-game.level.half + 1.6})`);
 
 // line of sight: the central bunker blocks the north lane
 check('cover blocks line of sight', () => {
-  const blocked = enemies.hasLineOfSight(new THREE.Vector3(0, 2.4, -8), new THREE.Vector3(0, 1.6, 4));
-  const clear = enemies.hasLineOfSight(new THREE.Vector3(0, 2.4, 8), new THREE.Vector3(0, 1.6, 20));
-  if (blocked || !clear) throw new Error(`blocked=${blocked} clear=${clear}`);
-  return 'yes';
+  const view = enemies.hasLineOfSight(new THREE.Vector3(-2, 2.2, 12), new THREE.Vector3(-2, 2.2, -20));
+  const sky = enemies.hasLineOfSight(new THREE.Vector3(18, 16, 18), new THREE.Vector3(18, 16, 6));
+  if (view || !sky) throw new Error(`hall view=${view} sky=${sky}`);
+  return 'reactor hall blocks · high lane clear';
 });
 
 // projectiles damage the player

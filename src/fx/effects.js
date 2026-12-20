@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getComicGradient } from '../gfx/textures.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -156,12 +157,10 @@ export class Effects {
     this.smokeCursor = 0;
 
     // decals
-    this.decalMat = new THREE.MeshStandardMaterial({
+    this.decalMat = new THREE.MeshBasicMaterial({
       map: sprites.hole,
       transparent: true,
-      opacity: 0.9,
-      roughness: 0.85,
-      metalness: 0,
+      opacity: 0.95,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -4,
@@ -242,7 +241,7 @@ export class Effects {
     // shell casings
     this.shells = [];
     const shellGeo = new THREE.CylinderGeometry(0.008, 0.0095, 0.045, 7);
-    const shellMat = new THREE.MeshStandardMaterial({ color: 0xc39a4f, roughness: 0.32, metalness: 1 });
+    const shellMat = new THREE.MeshToonMaterial({ color: 0xd8b25e, gradientMap: getComicGradient() });
     for (let i = 0; i < 20; i++) {
       const mesh = new THREE.Mesh(shellGeo, shellMat);
       mesh.visible = false;

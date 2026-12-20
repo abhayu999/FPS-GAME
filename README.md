@@ -1,67 +1,115 @@
-# AFTERMATH
+# AFTERMATH — a comic-book browser FPS
 
-A browser-based first-person shooter with a high-fidelity real-time renderer.
-No game engine, no asset downloads, no build-time textures — everything you see
-and hear is generated in the browser at boot.
+A cel-shaded, ink-outlined first-person shooter that runs entirely in the browser.
+No engine, no downloaded textures, no cloud: geometry, paper surfaces and sound are
+all generated at boot. Includes a small relay server for LAN / internet multiplayer.
 
-**Play:** `npm install && npm run dev` → open the printed URL → click **DEPLOY**.
+**Solo:** `npm install && npm run dev` → open the printed URL → **DEPLOY**.
+**Multiplayer:** `npm run build && npm run server` → share the printed LAN address.
 
 ---
 
-## Rendering
+## The look
 
-The look is built from a physically-based pipeline rather than postcard art:
-
-| Feature | Implementation |
+| Piece | How it works |
 | --- | --- |
-| **PBR materials** | 12 unique procedural surfaces (concrete, floor, wall, brushed metal, gunmetal, painted steel, rust, wood, sandbag, two container paints, sand), each with albedo, tangent-space normal and a packed ORM map (AO / roughness / metalness) |
-| **Image based lighting** | The sky is rendered into a PMREM probe at boot, so metals reflect the real sky and every surface gets correct ambient bounce |
-| **Atmosphere** | `Sky` atmospheric scattering with drifting volumetric-looking clouds, exponential haze, distant dunes/ruined skyline, radio mast beacon, airborne dust motes |
-| **Shadows** | 3K soft PCF directional shadows from a low golden-hour sun + warm practical lamp pools |
-| **Post processing** | HDR bloom, ACES filmic tone mapping, SMAA, and a custom grade pass (chromatic aberration, unsharp mask, film grain, lens vignette, damage/low-health bleed) |
-| **First-person weapon** | Fully modelled MK-4 carbine rendered in a separate depth-cleared pass so it never clips through walls; spring recoil, ADS alignment, reload animation with dropping magazine, sway, bob, shell ejection |
-| **Effects** | GPU spark system, tracers, muzzle flash + light, bullet-hole decals, dust/smoke sprites, debris with physics, explosion shockwave rings |
-| **Audio** | Entirely synthesised WebAudio: gunshot layers (supersonic crack, body, sub thump, action), convolution reverb built from a generated impulse response, enemy plasma, ricochet/impact, footsteps, wind bed, rotor hum driven by drone proximity, heartbeat at low health |
+| **Ink outlines** | `ComicScenePass` renders the world with a depth texture, then finds silhouettes from depth + luma gradients in screen space. Near objects get fat lines, far ones thin, exactly like an inker's pen. |
+| **Cel shading** | Every world/weapon/enemy surface is `MeshToonMaterial` with a 5-step gradient ramp, so lighting snaps into flat bands instead of smooth falloff. |
+| **Printed surfaces** | The 12 procedural PBR surfaces are posterised (6 levels, ordered dither, saturation push) before upload, then re-lit by the toon ramp. |
+| **Halftone + paper** | The grade pass adds rotated ben-day dots on midtones, paper fibre, ink-black vignette and a damage bleed. No filmic tone mapping anywhere. |
+| **Sky** | Custom shader dome: hard-banded gradient, printed dot screen, inked sun disc with concentric rings, sprite clouds with heavy outlines, flat silhouette skyline. |
+| **Comic FX** | Muzzle flashes and impacts use hand-drawn starbursts, smoke is outlined puff sprites, bullet holes are ink stars, tracers are solid streaks. |
+| **Typography** | HUD, menus and kill feed are paper panels with 3px ink borders, hard offset shadows, Impact display type and onomatopoeia bursts (`BLAM!`, `ZZAP!`) on kills. |
+
+## Maps
+
+Three 96 × 96 m arenas, each with its own palette, props and vertical routes.
+Rooftops, catwalks and overpass decks are fully walkable — every solid prop has a
+real 3D collider with a vertical extent, and staircases/landings are built to be
+climbed.
+
+| Map | Character |
+| --- | --- |
+| **Reactor Yard** | Sun-bleached containment yard. Reactor hall with an interior machine and roof access, cooling towers, pipe racks, container stacks, guard towers. |
+| **Dockside** | Cold blue night. Container canyons with 1–3 high stacks, two climbable warehouses, gantry crane, floodlight towers, wet asphalt. |
+| **The Crossing** | Magenta dusk. An elevated overpass with ramps on both ends, pillars and railings, a diner and garage with roofs, wrecks in the dirt below. |
+
+Pick a map on the menu (or `?map=dockside` in the URL). Switching rebuilds the
+arena in place and re-tints the sky, fog and sun.
+
+## Arsenal
+
+| Weapon | Role | Mag | Feel |
+| --- | --- | --- | --- |
+| **MK-4 VECTOR** | Assault rifle | 30 | 74 core / 30 body, 0.092 s auto, red-dot optic |
+| **BR-12 BREAKER** | Combat shotgun | 6 | 9 pellets × 16, pump animation, brutal kick |
+| **SPARK-9** | Plasma SMG | 45 | 46 core / 22 body, 0.062 s, glowing coils and holo sight |
+
+`1` `2` `3` select, `Q` / mouse wheel cycle. Swaps lower the weapon, swap the rig
+and raise it with a spring; the shotgun pumps after every shot, the plasma core
+pulses with heat. Each weapon has its own reserve pool, spread curve and audio
+layer. Viewmodels are inked with inverted-hull outlines.
+
+## Multiplayer
+
+A tiny Node relay (`server/index.js`, dependency: `ws`) hosts the game for LAN or
+internet play. It serves the production build **and** the WebSocket at `/ws`, keeps
+per-map rooms, relays transforms at 20 Hz, and forwards chat, hits, tracers and
+scores. Simulation stays client-side, so one process handles a whole LAN party.
+
+```bash
+npm install
+npm run build
+npm run server          # default :8787
+PORT=9000 npm run server
+```
+
+The console prints every LAN address. Then:
+
+1. Each player opens the host's URL (e.g. `http://192.168.1.20:8787`) and hits **DEPLOY**.
+2. On the menu's **MULTIPLAYER** panel, set a callsign and the relay address
+   (blank = same host). **CONNECT**.
+3. You spawn into the shared arena with name tags, health pips, walk/aim
+   animation, remote muzzle flashes and hit relay. `T` or `Enter` opens chat.
+
+Internet play: forward TCP 8787 on the router (or run any TCP tunnel to it) and
+give friends `http://<public-ip>:8787`. Behind HTTPS you would terminate TLS in
+front of the relay; the client automatically uses `wss://` on an HTTPS page.
+
+Development note: `npm run dev` proxies `/ws` to `127.0.0.1:8787`, so you can run
+Vite and the relay side by side (`RELAY=ws://host:port` overrides the target).
 
 ## Gameplay
 
-Hold **Sector 7** against waves of Sentinel drones.
+Hold the line against waves of Sentinel drones. Scouts are fast and fragile and
+fire two-shot plasma bursts; Siege units are armoured, slower and telegraph a
+charged shot. Eye shots deal 2.5×. Cover blocks line of sight. Clearing a wave
+resupplies health and every weapon's reserve.
 
-- **Scout** — fast, fragile, fires two-shot plasma bursts.
-- **Siege** — armoured, high damage, telegraphed charge-up.
-- Core shots (the eye) deal **2.5×** damage. Cover blocks line of sight, so use it.
-- Waves scale health, count and aggression; clearing a wave resupplies ammo and health.
-
-**Controls** — `WASD` move · `Mouse` aim · `LMB` fire · `RMB` aim down sights · `Shift` sprint · `Space` jump · `C` crouch · `R` reload · `Esc` pause.
-
-## Graphics presets
-
-Pick on the main menu (persisted in `localStorage`):
-
-- **Cinematic** — 3K shadows, bloom, SMAA, up to 2× device pixel ratio
-- **Balanced** — 2K shadows, 1.5× DPR cap
-- **Performance** — 1K shadows, lighter bloom, 1× DPR, no SMAA
-
-An adaptive resolution scaler drops pixel ratio if the frame rate falls below
-45 FPS, so the game stays playable on laptops and integrated GPUs.
+**Controls** — `WASD` move · `Mouse` aim · `LMB` fire · `RMB` ADS · `Shift` sprint ·
+`Space` jump · `C` crouch · `R` reload · `1/2/3` weapons · `Q`/wheel cycle · `T` chat · `Esc` pause.
 
 ## Project layout
 
 ```
-index.html               markup for HUD, menus, screens
-src/main.js              boot sequence, loading progress, main loop
-src/game.js              game state, input, waves, shooting, scoring
-src/styles.css           HUD and menu styling
-src/core/audio.js        procedural WebAudio engine
-src/gfx/textures.js      tileable PBR texture synthesis
-src/gfx/atmosphere.js    sky, IBL, sun rig, distant scenery
-src/gfx/post.js          effect composer, grade shader, viewmodel pass
-src/world/level.js       arena geometry, merged draw calls, colliders
-src/entities/player.js   movement, collision, recoil, camera feel
-src/entities/weapon.js   viewmodel, animations, ammunition
-src/entities/enemies.js  drone models, AI, projectiles, hit detection
-src/fx/effects.js        sparks, smoke, decals, tracers, explosions
-src/ui/hud.js            HUD bindings
+index.html               comic HUD, menus, multiplayer panel
+src/main.js              boot sequence, loading, render loop
+src/game.js              state machine, input, waves, shooting, networking hooks
+src/styles.css           paper-and-ink UI
+src/core/audio.js        procedural WebAudio (rifle / shotgun / plasma layers)
+src/gfx/textures.js      posterised procedural surfaces + comic sprite atlas
+src/gfx/atmosphere.js    shader sky, sun rig, clouds, silhouettes
+src/gfx/post.js          depth-driven ink pass, bloom, halftone grade, SMAA
+src/world/maps.js        map catalogue: palettes, names, blurbs
+src/world/level.js       three 96 m arenas, merged draw calls, 3D colliders
+src/entities/player.js   movement, stairs/roof collision, recoil, camera feel
+src/entities/weapon.js   three inked viewmodels, swap/reload/pump animation
+src/entities/avatar.js   networked operator model with interpolation + walk cycle
+src/entities/enemies.js  drone models, AI, projectiles, hit spheres
+src/fx/effects.js        comic starbursts, puffs, decals, tracers, explosions
+src/net/client.js        WebSocket client: state streaming, latency, chat
+src/ui/hud.js            HUD, kill feed, onomatopoeia, scoreboard, chat
+server/index.js          LAN/internet relay + static host
 tools/smoke-test.mjs     headless logic test (stubbed DOM/renderer)
 ```
 
@@ -69,23 +117,24 @@ tools/smoke-test.mjs     headless logic test (stubbed DOM/renderer)
 
 ```bash
 npm install
-npm run dev      # vite dev server
+npm run dev      # vite dev server (+ /ws proxy to a running relay)
 npm run build    # production bundle in dist/
-npm run test     # headless gameplay smoke test
+npm run test     # headless smoke test
+npm run server   # relay + static host on :8787
+npm start        # build, then serve
 ```
 
-`npm run test` boots the real textures, level, weapon, enemy and game systems in
-Node with a stub DOM and renderer, then simulates a wave, shooting, reloading,
-movement, death and restart. It catches runtime regressions without needing a GPU.
+`npm run test` boots the real textures, all three arenas, the weapon roster,
+avatar rig, enemies and game loop in Node with a stub DOM/renderer, then simulates
+waves, shooting, weapon swapping, reloading, movement, death, restart and the
+multiplayer message types.
 
 ## Deployment
 
-`vite.config.js` uses a relative base, so the built game runs from any sub-path.
-A GitHub Actions workflow (`.github/workflows/deploy.yml`) builds and publishes
-`dist/` to GitHub Pages on every push to `main`.
-
-To enable it: **Settings → Pages → Build and deployment → Source: GitHub Actions**,
-then push to `main`. The game will be live at `https://<user>.github.io/<repo>/`.
+`vite.config.js` uses a relative base, so the build runs from any sub-path, and a
+GitHub Actions workflow publishes `dist/` to GitHub Pages on every push to `main`.
+Enable **Settings → Pages → Source: GitHub Actions**. Multiplayer needs the Node
+relay somewhere (a laptop on the LAN is fine) — Pages alone is static hosting.
 
 ## Requirements
 

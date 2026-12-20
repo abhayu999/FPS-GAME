@@ -1,11 +1,129 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { Pass } from 'three/addons/postprocessing/Pass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+/**
+ * Renders the world into an offscreen target, then composites it through an
+ * ink-line pass driven by the depth buffer and screen luma. Chunky black
+ * contours + flat colour = the comic book read.
+ */
+class ComicScenePass extends Pass {
+  constructor(renderer, scene, camera) {
+    super();
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.needsSwap = false;
+
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.target = new THREE.WebGLRenderTarget(size.x, size.y, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this.target.depthTexture = new THREE.DepthTexture(size.x, size.y, THREE.UnsignedIntType);
+    this.target.depthTexture.format = THREE.DepthFormat;
+
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: this.target.texture },
+        tDepth: { value: this.target.depthTexture },
+        resolution: { value: new THREE.Vector2(size.x, size.y) },
+        cameraNear: { value: camera.near },
+        cameraFar: { value: camera.far },
+        inkStrength: { value: 1.0 },
+        inkColor: { value: new THREE.Color(0x14121a) },
+        depthScale: { value: 1.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <packing>
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tDepth;
+        uniform vec2 resolution;
+        uniform float cameraNear;
+        uniform float cameraFar;
+        uniform float inkStrength;
+        uniform vec3 inkColor;
+        varying vec2 vUv;
+
+        float linearDepth(vec2 uv) {
+          float d = texture2D(tDepth, uv).x;
+          float viewZ = perspectiveDepthToViewZ(d, cameraNear, cameraFar);
+          return -viewZ;
+        }
+        float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+        void main() {
+          vec3 col = texture2D(tDiffuse, vUv).rgb;
+          vec2 px = 1.0 / resolution;
+
+          // depth based silhouettes (near objects get thicker lines)
+          float d0 = linearDepth(vUv);
+          float dl = linearDepth(vUv - vec2(px.x, 0.0));
+          float dr = linearDepth(vUv + vec2(px.x, 0.0));
+          float dd = linearDepth(vUv - vec2(0.0, px.y));
+          float du = linearDepth(vUv + vec2(0.0, px.y));
+          // relative depth break: distance independent, so flat ground at a
+          // grazing angle stays clean while real silhouettes ink up hard
+          float rel = (abs(dl - d0) + abs(dr - d0) + abs(dd - d0) + abs(du - d0)) / max(d0, 0.4);
+          float inked = smoothstep(0.05, 0.16, rel);
+
+          // luma edges catch painted detail the depth buffer cannot see
+          vec2 e = px * 1.35;
+          float l0 = luma(col);
+          float lx = luma(texture2D(tDiffuse, vUv + vec2(e.x, 0.0)).rgb) - luma(texture2D(tDiffuse, vUv - vec2(e.x, 0.0)).rgb);
+          float ly = luma(texture2D(tDiffuse, vUv + vec2(0.0, e.y)).rgb) - luma(texture2D(tDiffuse, vUv - vec2(0.0, e.y)).rgb);
+          float lumaEdge = smoothstep(0.16, 0.5, sqrt(lx * lx + ly * ly)) * smoothstep(0.06, 0.3, l0);
+
+          float ink = clamp(max(inked, lumaEdge * 0.85) * inkStrength, 0.0, 1.0);
+          col = mix(col, inkColor, ink * 0.92);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    this.material.depthTest = false;
+    this.material.depthWrite = false;
+    this.quad = new FullScreenQuad(this.material);
+  }
+
+  setSize(w, h) {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.target.setSize(size.x, size.y);
+    this.material.uniforms.resolution.value.set(size.x, size.y);
+    this.target.depthTexture.image.width = size.x;
+    this.target.depthTexture.image.height = size.y;
+    this.target.depthTexture.needsUpdate = true;
+  }
+
+  render(renderer, writeBuffer, readBuffer) {
+    renderer.setRenderTarget(this.target);
+    renderer.clear();
+    renderer.render(this.scene, this.camera);
+
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    this.quad.render(renderer);
+  }
+
+  dispose() {
+    this.target.dispose();
+    this.quad.dispose();
+  }
+}
 
 /** Renders the first-person weapon on top of the world with a cleared depth buffer. */
 class ViewmodelPass extends Pass {
@@ -33,24 +151,26 @@ const GradeShader = {
     tDiffuse: { value: null },
     resolution: { value: new THREE.Vector2(1, 1) },
     time: { value: 0 },
-    vignette: { value: 0.42 },
-    grain: { value: 0.035 },
-    chroma: { value: 0.0016 },
+    vignette: { value: 0.3 },
+    grain: { value: 0.05 },
+    chroma: { value: 0.0006 },
     damage: { value: 0 },
     lowHealth: { value: 0 },
-    saturation: { value: 1.06 },
-    contrast: { value: 1.045 },
-    sharpen: { value: 0.2 },
+    saturation: { value: 1.16 },
+    contrast: { value: 1.06 },
+    sharpen: { value: 0.1 },
     fade: { value: 0 },
+    halftone: { value: 0.5 },
+    paper: { value: 0.5 },
   },
-  vertexShader: /* glsl */`
+  vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() {
       vUv = uv;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }
   `,
-  fragmentShader: /* glsl */`
+  fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec2 resolution;
     uniform float time;
@@ -63,6 +183,8 @@ const GradeShader = {
     uniform float contrast;
     uniform float sharpen;
     uniform float fade;
+    uniform float halftone;
+    uniform float paper;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -76,14 +198,12 @@ const GradeShader = {
       vec2 c = uv - 0.5;
       float r2 = dot(c, c);
 
-      // lateral chromatic aberration, growing toward the edges
-      float ca = chroma * (0.25 + r2 * 3.0) + damage * 0.004;
+      float ca = chroma * (0.2 + r2 * 2.0) + damage * 0.002;
       vec3 col;
       col.r = texture2D(tDiffuse, uv + c * ca).r;
       col.g = texture2D(tDiffuse, uv).g;
       col.b = texture2D(tDiffuse, uv - c * ca).b;
 
-      // unsharp mask for a crisp, filmic read
       vec2 px = 1.0 / resolution;
       vec3 blur = (
         texture2D(tDiffuse, uv + vec2(px.x, 0.0)).rgb +
@@ -93,28 +213,36 @@ const GradeShader = {
       ) * 0.25;
       col += (col - blur) * sharpen;
 
-      // tone shaping
+      // flat poster palette: snap mid tones toward printed bands
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(luma), col, saturation);
       col = (col - 0.5) * contrast + 0.5;
 
-      // lens vignette
-      float vig = smoothstep(1.05, 0.20, r2 * 1.75);
+      // ben-day halftone dots, rotated like a print screen
+      float ang = 0.46;
+      mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+      vec2 hp = rot * (gl_FragCoord.xy / 5.2);
+      float dots = length(fract(hp) - 0.5);
+      float mid = smoothstep(0.85, 0.35, abs(luma - 0.5) * 2.0);
+      float dotMask = smoothstep(0.46, 0.3, dots) * mid * halftone;
+      col = mix(col, col * 0.86, dotMask * 0.55);
+
+      // paper fibres
+      float fibre = hash(floor(uv * resolution * 0.5));
+      col = mix(col, col * (0.97 + fibre * 0.06), paper);
+      col += (hash(uv * resolution) - 0.5) * grain * 0.35;
+
+      // vignette
+      float vig = smoothstep(1.05, 0.22, r2 * 1.6);
       col *= mix(1.0, vig, vignette);
 
-      // damage + low health push to red at the edges
+      // damage feedback
       float edge = smoothstep(0.06, 0.5, r2);
-      col = mix(col, vec3(0.62, 0.035, 0.012), damage * edge * 0.9);
+      col = mix(col, vec3(0.72, 0.04, 0.02), damage * edge * 0.85);
       float pulse = 0.5 + 0.5 * sin(time * 6.5);
-      col = mix(col, vec3(0.42, 0.02, 0.01), lowHealth * edge * (0.28 + pulse * 0.16));
+      col = mix(col, vec3(0.5, 0.02, 0.02), lowHealth * edge * (0.26 + pulse * 0.14));
 
-      // film grain
-      float n = hash(uv * resolution + fract(time) * 137.0);
-      col += (n - 0.5) * grain;
-
-      // fade to black for transitions
       col *= 1.0 - fade;
-
       gl_FragColor = vec4(col, 1.0);
     }
   `,
@@ -126,14 +254,14 @@ export function createPost(renderer, scene, camera, weaponScene, weaponCamera) {
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(size.x, size.y);
 
-  const renderPass = new RenderPass(scene, camera);
-  composer.addPass(renderPass);
+  const scenePass = new ComicScenePass(renderer, scene, camera);
+  composer.addPass(scenePass);
 
   const viewmodelPass = new ViewmodelPass(renderer, weaponScene, weaponCamera);
   composer.addPass(viewmodelPass);
 
   const bloomSize = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const bloom = new UnrealBloomPass(new THREE.Vector2(bloomSize.x, bloomSize.y), 0.52, 0.72, 0.82);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(bloomSize.x, bloomSize.y), 0.34, 0.6, 0.86);
   composer.addPass(bloom);
 
   const output = new OutputPass();
@@ -152,9 +280,11 @@ export function createPost(renderer, scene, camera, weaponScene, weaponCamera) {
     bloom,
     grade,
     smaa,
+    scenePass,
     viewmodelPass,
     setSize(w, h) {
       composer.setSize(w, h);
+      scenePass.setSize(w, h);
       const s = renderer.getDrawingBufferSize(new THREE.Vector2());
       grade.uniforms.resolution.value.set(s.x, s.y);
     },
@@ -169,20 +299,23 @@ export function createPost(renderer, scene, camera, weaponScene, weaponCamera) {
     },
     setQuality(quality) {
       if (quality === 'performance') {
-        bloom.strength = 0.4;
+        bloom.strength = 0.26;
         smaa.enabled = false;
-        grade.uniforms.grain.value = 0.02;
-        grade.uniforms.sharpen.value = 0.1;
+        grade.uniforms.halftone.value = 0.35;
+        grade.uniforms.paper.value = 0.3;
+        grade.uniforms.sharpen.value = 0.06;
       } else if (quality === 'balanced') {
-        bloom.strength = 0.48;
+        bloom.strength = 0.32;
         smaa.enabled = true;
-        grade.uniforms.grain.value = 0.03;
-        grade.uniforms.sharpen.value = 0.16;
+        grade.uniforms.halftone.value = 0.5;
+        grade.uniforms.paper.value = 0.45;
+        grade.uniforms.sharpen.value = 0.1;
       } else {
-        bloom.strength = 0.55;
+        bloom.strength = 0.36;
         smaa.enabled = true;
-        grade.uniforms.grain.value = 0.035;
-        grade.uniforms.sharpen.value = 0.2;
+        grade.uniforms.halftone.value = 0.55;
+        grade.uniforms.paper.value = 0.55;
+        grade.uniforms.sharpen.value = 0.1;
       }
     },
   };
